@@ -1,0 +1,14 @@
+.venv/
+venv/
+.git/
+.gitignore
+.env
+.sms-relay-settings.json
+sms_archive.db*
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+Dockerfile
+docker-compose*.yml
+README.md

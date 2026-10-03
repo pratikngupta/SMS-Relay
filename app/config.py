@@ -10,6 +10,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     api_token: str = ""
+    admin_token: str = ""
+    allow_tunnel_dashboard: bool = False
+    rate_limit_per_minute: int = Field(default=60, ge=0, le=1000)
+    max_payload_bytes: int = Field(default=65536, ge=1024, le=1048576)
     db_path: str = "sms_archive.db"
     host: str = "0.0.0.0"
     port: int = Field(default=8000, ge=1, le=65535)
@@ -27,6 +31,9 @@ class Settings(BaseSettings):
 
 class SettingsUpdate(BaseModel):
     api_token: str = ""
+    admin_token: str = ""
+    allow_tunnel_dashboard: bool = False
+    rate_limit_per_minute: int = Field(default=60, ge=0, le=1000)
     db_path: str = Field(min_length=1)
     host: str = Field(min_length=1)
     port: int = Field(ge=1, le=65535)
@@ -64,7 +71,10 @@ EDITABLE_FIELDS = tuple(SettingsUpdate.model_fields)
 def public_settings(settings: Settings) -> dict[str, Any]:
     values = settings.model_dump()
     values["api_token"] = ""
-    values["smtp_password"] = "" if settings.smtp_password else ""
+    values["admin_token"] = ""
+    values["smtp_password"] = ""
+    values["has_api_token"] = bool(settings.api_token)
+    values["has_admin_token"] = bool(settings.admin_token)
     return values
 
 

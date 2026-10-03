@@ -60,7 +60,10 @@ function renderMessages(messages) {
   $("#messageList").innerHTML = messages.length ? messages.map((message) => `
     <article class="message"><div class="sender">${escapeHtml(message.sender)}</div>
     <div class="message-body">${escapeHtml(message.message)}</div>
-    <time class="timestamp">${escapeHtml(message.received_at)}</time></article>`).join("") : '<p class="empty">No messages found.</p>';
+    <div class="message-meta">
+      <time class="timestamp">${escapeHtml(message.received_at)}</time>
+      ${message.client_ip ? `<div class="client-ip">IP: ${escapeHtml(message.client_ip)}</div>` : ""}
+    </div></article>`).join("") : '<p class="empty">No messages found.</p>';
 }
 
 async function loadSettings() {
@@ -70,7 +73,7 @@ async function loadSettings() {
   Object.entries(settings).forEach(([name, value]) => {
     const field = form.elements[name];
     if (!field) return;
-    if (field.type === "checkbox") field.checked = value;
+    if (field.type === "checkbox") field.checked = Boolean(value);
     else field.value = value ?? "";
   });
 }
@@ -108,7 +111,13 @@ $("#settingsForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
-  data.port = Number(data.port); data.smtp_port = Number(data.smtp_port); data.smtp_use_tls = form.elements.smtp_use_tls.checked;
+  data.port = Number(data.port);
+  data.smtp_port = Number(data.smtp_port);
+  data.rate_limit_per_minute = Number(data.rate_limit_per_minute || 60);
+  data.smtp_use_tls = form.elements.smtp_use_tls ? form.elements.smtp_use_tls.checked : false;
+  data.allow_tunnel_dashboard = form.elements.allow_tunnel_dashboard ? form.elements.allow_tunnel_dashboard.checked : false;
+  if (!data.api_token) delete data.api_token;
+  if (!data.admin_token) delete data.admin_token;
   if (!data.smtp_password) delete data.smtp_password;
   const response = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const status = $("#saveStatus");

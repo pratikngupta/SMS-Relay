@@ -1,0 +1,30 @@
+services:
+  sms-relay:
+    build: .
+    container_name: sms-relay
+    restart: unless-stopped
+    ports:
+      # Bind to localhost so dashboard is only accessible locally or via LAN/VPN
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    volumes:
+      # Persist SQLite database and runtime settings
+      - ./sms_archive.db:/app/sms_archive.db
+      - ./.sms-relay-settings.json:/app/.sms-relay-settings.json
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional Cloudflare Tunnel sidecar (uncomment if running tunnel in Docker)
+  # cloudflared:
+  #   image: cloudflare/cloudflared:latest
+  #   container_name: sms-relay-tunnel
+  #   restart: unless-stopped
+  #   command: tunnel run
+  #   environment:
+  #     - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+  #   depends_on:
+  #     - sms-relay

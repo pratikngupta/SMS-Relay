@@ -23,9 +23,14 @@ def init_db(settings: Settings) -> None:
                 sender TEXT NOT NULL,
                 message TEXT NOT NULL,
                 device_timestamp INTEGER NOT NULL,
-                received_at TEXT NOT NULL
+                received_at TEXT NOT NULL,
+                client_ip TEXT
             )
         """)
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(messages)").fetchall()]
+        if "client_ip" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN client_ip TEXT;")
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS settings (
                 name TEXT PRIMARY KEY,
@@ -45,12 +50,12 @@ def init_db(settings: Settings) -> None:
     logger.info("Database initialized (WAL enabled).")
 
 
-def insert_message(settings: Settings, sender: str, message: str, timestamp: int) -> int:
+def insert_message(settings: Settings, sender: str, message: str, timestamp: int, client_ip: str | None = None) -> int:
     received_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     with get_connection(settings) as conn:
         cursor = conn.execute(
-            "INSERT INTO messages (sender, message, device_timestamp, received_at) VALUES (?, ?, ?, ?)",
-            (sender, message, timestamp, received_at),
+            "INSERT INTO messages (sender, message, device_timestamp, received_at, client_ip) VALUES (?, ?, ?, ?, ?)",
+            (sender, message, timestamp, received_at, client_ip),
         )
         conn.commit()
         return cursor.lastrowid
@@ -61,13 +66,13 @@ def find_messages(settings: Settings, query: str | None, limit: int) -> list[dic
         wildcard = f"%{query}%" if query else None
         if wildcard:
             rows = conn.execute(
-                "SELECT id, sender, message, received_at FROM messages "
+                "SELECT id, sender, message, received_at, client_ip FROM messages "
                 "WHERE sender LIKE ? OR message LIKE ? ORDER BY id DESC LIMIT ?",
                 (wildcard, wildcard, limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id, sender, message, received_at FROM messages ORDER BY id DESC LIMIT ?",
+                "SELECT id, sender, message, received_at, client_ip FROM messages ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
     return [dict(row) for row in rows]

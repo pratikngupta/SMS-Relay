@@ -1,18 +1,28 @@
 # SMS Ingestion Gateway & Relay
 
-A lightweight, robust SMS ingestion gateway and forwarding server built with **FastAPI** and **SQLite**. It receives SMS payloads and device heartbeats (e.g. from an Android SMS gateway client), logs and archives them in a local SQLite database, forwards incoming messages via SMTP email, and provides a web dashboard for live monitoring and configuration.
+A secure, deployment-ready SMS ingestion gateway and forwarding server built with **FastAPI** and **SQLite**. It receives SMS payloads and device telemetry from Android forwarder devices (over local network or public **Cloudflare Tunnel**), stores them in a local SQLite database, forwards incoming messages via SMTP email, and provides a web dashboard for live monitoring and configuration.
 
 ---
 
-## Features
+## Key Features & Security Architecture
 
-- **SMS Ingestion**: REST endpoint (`POST /api/sms`) to receive incoming text messages with sender, text body, and device timestamp.
-- **Heartbeat & Telemetry**: Collects battery level, signal status, connection mode (Wi-Fi, Cellular, etc.), and network latency from Android relay devices.
-- **SQLite Archive**: WAL-enabled SQLite database for fast, concurrent message storage and audit logging.
-- **Email Forwarding**: Automatically forwards incoming SMS messages to one or more email addresses via SMTP (with STARTTLS support).
-- **Web Dashboard**: Responsive UI served at `/` to view messages, search archives, inspect gateway logs, check device status, and update settings.
-- **Dynamic Configuration**: Configure via environment variables (`.env`) or edit settings directly through the web UI with persistence.
-- **Authentication**: Optional Bearer token protection for API endpoints.
+- **Cloudflare Tunnel Ready**:
+  - Automatically captures real sender IP via `CF-Connecting-IP` / `True-Client-IP`.
+  - Records Cloudflare Ray IDs (`CF-Ray`) in logs and database for end-to-end request tracing.
+- **Built-in Route Isolation**:
+  - The public webhook `/api/sms` can be exposed to the internet via Cloudflare Tunnel.
+  - Sensitive endpoints (`/`, `/api/messages`, `/api/settings`, `/api/logs`) are **automatically blocked (403 Forbidden)** when accessed via Cloudflare Tunnel unless explicitly permitted (`SMS_ALLOW_TUNNEL_DASHBOARD=true`) with an Admin Token.
+- **DDoS & Spam Defense**:
+  - In-memory sliding-window rate limiting (configurable requests/minute per client IP).
+  - Maximum request body size enforcement (default 64 KB) to prevent memory exhaustion attacks.
+  - Security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`).
+- **Flexible Authentication**:
+  - Supports both standard `Authorization: Bearer <token>` and `X-API-Token: <token>` headers (ideal for Android webhook apps).
+  - Enforces mandatory token authentication on all requests arriving via external tunnels.
+- **SQLite Archive with WAL Mode**:
+  - Fast, concurrent message and audit log persistence with client IP attribution.
+- **Automated Email Forwarding**:
+  - Automatically dispatches incoming SMS messages to recipient email addresses via SMTP (with STARTTLS support).
 
 ---
 
@@ -22,88 +32,137 @@ A lightweight, robust SMS ingestion gateway and forwarding server built with **F
 .
 ├── app/
 │   ├── __init__.py
-│   ├── config.py           # Configuration schema and persistence
-│   ├── database.py         # SQLite connection, schemas, and queries
-│   └── email_forwarder.py  # SMTP email forwarding logic
+│   ├── config.py                   # Pydantic configuration & security schemas
+│   ├── database.py                 # SQLite database schema, WAL mode, migrations
+│   └── email_forwarder.py          # SMTP email forwarding logic
 ├── static/
-│   ├── app.js              # Dashboard client logic
-│   ├── index.html          # Web UI interface
-│   └── styles.css          # Styling for dashboard
-├── main.py                 # FastAPI application routes and lifespan
-├── requirements.txt        # Python package dependencies
+│   ├── app.js                      # Web dashboard logic (IP display, live polling)
+│   ├── index.html                  # Dashboard interface
+│   └── styles.css                  # UI styling
+├── cloudflared.config.yml.example  # Example Cloudflare Tunnel ingress configuration
+├── docker-compose.yml              # Production Docker Compose stack
+├── Dockerfile                      # Production container build (non-root appuser)
+├── .env.example                    # Environment variable template
+├── main.py                         # FastAPI application routes, rate limiter, middleware
+├── requirements.txt                # Python dependencies
 └── README.md
 ```
 
 ---
 
-## Getting Started
+## Deployment Options
 
-### 1. Prerequisites
+### Option A: Docker Compose with Cloudflare Tunnel (Recommended)
 
-- Python 3.10 or higher
-- `pip` package manager
+1. **Copy the environment template**:
+   ```bash
+   cp .env.example .env
+   ```
+   Edit `.env` and set `SMS_API_TOKEN` and your SMTP details.
 
-### 2. Installation
+2. **Start the application**:
+   ```bash
+   docker compose up -d --build
+   ```
+   The dashboard binds to `127.0.0.1:8000` (accessible on the local machine or via LAN/VPN).
 
-Clone or navigate to the repository directory, create a virtual environment, and install dependencies:
+---
 
-```bash
-# Create a virtual environment
-python3 -m venv .venv
+### Option B: Cloudflare Tunnel Setup (`cloudflared`)
 
-# Activate the virtual environment
-# On macOS/Linux:
-source .venv/bin/activate
-# On Windows:
-# .venv\Scripts\activate
+To expose `/api/sms` safely to your Android phone without exposing your inbox or control panel:
 
-# Install dependencies
-pip install -r requirements.txt
+1. **Install `cloudflared`** on your host/server:
+   ```bash
+   # macOS
+   brew install cloudflared
+
+   # Debian/Ubuntu
+   sudo apt-get install cloudflared
+   ```
+
+2. **Authenticate and create a tunnel**:
+   ```bash
+   cloudflared tunnel login
+   cloudflared tunnel create sms-relay
+   ```
+
+3. **Configure ingress rules** using [`cloudflared.config.yml.example`](file:///Users/pratik/Developer/sms%20relay/cloudflared.config.yml.example):
+   ```yaml
+   tunnel: <YOUR-TUNNEL-UUID>
+   credentials-file: /etc/cloudflared/<YOUR-TUNNEL-UUID>.json
+
+   ingress:
+     # 1. Route the SMS ingestion endpoint
+     - hostname: sms.yourdomain.com
+       path: ^/api/sms$
+       service: http://127.0.0.1:8000
+
+     # 2. Route the health check endpoint
+     - hostname: sms.yourdomain.com
+       path: ^/api/health$
+       service: http://127.0.0.1:8000
+
+     # 3. Block all other paths (dashboard, messages, settings) from public internet
+     - hostname: sms.yourdomain.com
+       service: http_status:404
+
+     - service: http_status:404
+   ```
+
+4. **Add DNS route and start the tunnel**:
+   ```bash
+   cloudflared tunnel route dns sms-relay sms.yourdomain.com
+   cloudflared tunnel run sms-relay
+   ```
+
+Now, your webhook URL is:
+```text
+https://sms.yourdomain.com/api/sms
 ```
 
-### 3. Configuration
+---
 
-You can configure the application using environment variables in a `.env` file or environment variables with the `SMS_` prefix:
+### Option C: Bare-Metal / Systemd
 
-```env
-# Server
-SMS_HOST=0.0.0.0
-SMS_PORT=8000
-SMS_LOG_LEVEL=INFO
+1. **Install Python virtual environment**:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
 
-# Security (Leave blank to disable authentication)
-SMS_API_TOKEN=your-secret-bearer-token
+2. **Run with Uvicorn**:
+   ```bash
+   python main.py
+   # or
+   uvicorn main:app --host 0.0.0.0 --port 8000
+   ```
 
-# Database
-SMS_DB_PATH=sms_archive.db
+---
 
-# Email Forwarding (Optional)
-SMS_FORWARDING_EMAIL=recipient@example.com
-SMS_SMTP_HOST=smtp.example.com
-SMS_SMTP_PORT=587
-SMS_SMTP_USERNAME=user@example.com
-SMS_SMTP_PASSWORD=secret
-SMS_SMTP_FROM=relay@example.com
-SMS_SMTP_USE_TLS=true
-```
+## Configuration Reference
 
-> **Note**: Settings can also be adjusted at runtime directly from the Web Dashboard at `http://localhost:8000/`.
+Variables can be placed in `.env` or set as environment variables with the `SMS_` prefix:
 
-### 4. Running the Server
-
-Start the application using:
-
-```bash
-python main.py
-```
-
-Or directly via Uvicorn:
-
-```bash
-uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
-Once running, access the web dashboard at [http://localhost:8000](http://localhost:8000).
+| Variable | Default | Description |
+|---|---|---|
+| `SMS_API_TOKEN` | `""` | Secret token required for `/api/sms` ingestion |
+| `SMS_ADMIN_TOKEN` | `""` | Secret token for remote dashboard access |
+| `SMS_ALLOW_TUNNEL_DASHBOARD` | `false` | When `false`, blocks dashboard access via Cloudflare Tunnel |
+| `SMS_RATE_LIMIT_PER_MINUTE` | `60` | Max requests/min per IP on `/api/sms` (`0` disables) |
+| `SMS_MAX_PAYLOAD_BYTES` | `65536` | Max POST body size (64 KB) |
+| `SMS_HOST` | `0.0.0.0` | Server bind IP |
+| `SMS_PORT` | `8000` | Server listen port |
+| `SMS_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
+| `SMS_DB_PATH` | `sms_archive.db` | Path to SQLite database file |
+| `SMS_FORWARDING_EMAIL` | `null` | Comma-separated email forwarding recipients |
+| `SMS_SMTP_HOST` | `""` | SMTP server host (e.g. `smtp.gmail.com`) |
+| `SMS_SMTP_PORT` | `587` | SMTP server port |
+| `SMS_SMTP_USERNAME` | `""` | SMTP login username |
+| `SMS_SMTP_PASSWORD` | `""` | SMTP login password / app password |
+| `SMS_SMTP_FROM` | `null` | From email header address |
+| `SMS_SMTP_USE_TLS` | `true` | Enable STARTTLS encryption |
 
 ---
 
@@ -114,7 +173,7 @@ Once running, access the web dashboard at [http://localhost:8000](http://localho
 - **Endpoint**: `POST /api/sms`
 - **Headers**:
   - `Content-Type: application/json`
-  - `Authorization: Bearer <API_TOKEN>` *(if token authentication is configured)*
+  - `Authorization: Bearer <API_TOKEN>` or `X-API-Token: <API_TOKEN>`
 
 **Request Body**:
 ```json
@@ -135,14 +194,12 @@ Once running, access the web dashboard at [http://localhost:8000](http://localho
 
 ---
 
-### 2. Device Heartbeat
-
-Android forwarders can report device telemetry to keep the dashboard health monitor up to date.
+### 2. Device Heartbeat & Telemetry
 
 - **Endpoint**: `POST /api/sms`
 - **Headers**:
   - `Content-Type: application/json`
-  - `Authorization: Bearer <API_TOKEN>` *(if configured)*
+  - `Authorization: Bearer <API_TOKEN>` or `X-API-Token: <API_TOKEN>`
 
 **Request Body**:
 ```json
@@ -158,25 +215,25 @@ Android forwarders can report device telemetry to keep the dashboard health moni
 }
 ```
 
-**Response** (`201 Created`):
-```json
-{
-  "status": "success"
-}
-```
-
 ---
 
-### 3. Additional Endpoints
+### 3. Health & Telemetry Query
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/` | Web dashboard |
-| `GET` | `/api/health` | Current relay and device telemetry health status |
-| `GET` | `/api/messages?q={query}&limit={limit}` | List and filter stored messages |
-| `GET` | `/api/logs?limit={limit}` | Retrieve gateway event logs |
-| `GET` | `/api/settings` | Retrieve public settings |
-| `PUT` | `/api/settings` | Update settings dynamically |
+- **Endpoint**: `GET /api/health`
+- **Response** (`200 OK`):
+```json
+{
+  "status": "healthy",
+  "client_ip": "198.51.100.42",
+  "device_name": "Pixel 7 Pro",
+  "device_type": "Android",
+  "battery_level": 88,
+  "signal_status": "Connected",
+  "network_connection_mode": "Wi-Fi",
+  "latency_ms": 42,
+  "timestamp": 1711972800000
+}
+```
 
 ---
 
