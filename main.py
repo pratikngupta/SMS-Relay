@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.staticfiles import StaticFiles
 
@@ -325,6 +325,7 @@ def receive_heartbeat_post(
 
 
 @app.get("/api/health")
+@app.get("/dashboard/api/health")
 def get_health(request: Request, device: Optional[str] = Query(None, description="Specific device name")):
     if not devices_heartbeats:
         return {
@@ -391,6 +392,7 @@ def get_health(request: Request, device: Optional[str] = Query(None, description
 
 
 @app.get("/api/devices")
+@app.get("/dashboard/api/devices")
 def get_devices():
     """Return all registered mobile devices and their latest status."""
     devices_list = []
@@ -408,6 +410,7 @@ def get_devices():
 
 
 @app.get("/api/messages")
+@app.get("/dashboard/api/messages")
 def get_messages(
     _: Annotated[None, Depends(verify_dashboard_access)],
     q: Optional[str] = Query(None, description="Search query"),
@@ -417,6 +420,7 @@ def get_messages(
 
 
 @app.get("/api/logs")
+@app.get("/dashboard/api/logs")
 def get_logs(
     _: Annotated[None, Depends(verify_dashboard_access)],
     limit: int = Query(100, ge=1, le=500),
@@ -425,11 +429,13 @@ def get_logs(
 
 
 @app.get("/api/settings")
+@app.get("/dashboard/api/settings")
 def get_settings(_: Annotated[None, Depends(verify_dashboard_access)]):
     return public_settings(settings)
 
 
 @app.put("/api/settings")
+@app.put("/dashboard/api/settings")
 def update_settings(
     update: SettingsUpdate,
     _: Annotated[None, Depends(verify_dashboard_access)],
@@ -457,6 +463,7 @@ class EmailTestPayload(BaseModel):
 
 
 @app.post("/api/email/test")
+@app.post("/dashboard/api/email/test")
 def test_email(
     payload: EmailTestPayload,
     _: Annotated[None, Depends(verify_dashboard_access)],
@@ -479,8 +486,14 @@ def test_email(
 
 
 
-@app.get("/", response_class=FileResponse)
+@app.get("/")
 def index(request: Request):
+    return RedirectResponse(url="/dashboard", status_code=307)
+
+
+@app.get("/dashboard", response_class=FileResponse)
+@app.get("/dashboard/", response_class=FileResponse)
+def dashboard_view(request: Request):
     is_external_tunnel = bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
     if is_external_tunnel and not settings.allow_tunnel_dashboard:
         raise HTTPException(

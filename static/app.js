@@ -1,5 +1,6 @@
 const state = { search: "", selectedDevice: null, lastHealth: null };
 const $ = (selector) => document.querySelector(selector);
+const API_BASE = window.location.pathname.startsWith("/dashboard") ? "/dashboard/api" : "/api";
 $("#webhookUrl").value = `${window.location.origin}/api/sms`;
 
 $("#copyWebhook").addEventListener("click", async () => {
@@ -13,8 +14,8 @@ async function loadMessages() {
     const query = state.search ? `?q=${encodeURIComponent(state.search)}` : "";
     const devQuery = state.selectedDevice ? `?device=${encodeURIComponent(state.selectedDevice)}` : "";
     const [response, healthResponse] = await Promise.all([
-      fetch(`/api/messages${query}`),
-      fetch(`/api/health${devQuery}`),
+      fetch(`${API_BASE}/messages${query}`),
+      fetch(`${API_BASE}/health${devQuery}`),
     ]);
     if (!response.ok) throw new Error("Request failed");
     const messages = await response.json();
@@ -146,7 +147,7 @@ function renderHealth(health) {
 async function loadHealth() {
   try {
     const devQuery = state.selectedDevice ? `?device=${encodeURIComponent(state.selectedDevice)}` : "";
-    const response = await fetch(`/api/health${devQuery}`);
+    const response = await fetch(`${API_BASE}/health${devQuery}`);
     if (!response.ok) throw new Error("Request failed");
     renderHealth(await response.json());
   } catch {
@@ -171,7 +172,7 @@ function renderMessages(messages) {
 }
 
 async function loadSettings() {
-  const response = await fetch("/api/settings");
+  const response = await fetch(`${API_BASE}/settings`);
   const settings = await response.json();
   const form = $("#settingsForm");
   Object.entries(settings).forEach(([name, value]) => {
@@ -184,7 +185,7 @@ async function loadSettings() {
 
 async function loadLogs() {
   try {
-    const response = await fetch("/api/logs");
+    const response = await fetch(`${API_BASE}/logs`);
     if (!response.ok) throw new Error("Request failed");
     const logs = await response.json();
     $("#logCount").textContent = logs.length;
@@ -224,7 +225,7 @@ $("#settingsForm").addEventListener("submit", async (event) => {
   if (!data.admin_token) delete data.admin_token;
   if (!data.cf_access_client_secret) delete data.cf_access_client_secret;
   if (!data.smtp_password) delete data.smtp_password;
-  const response = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  const response = await fetch(`${API_BASE}/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const status = $("#saveStatus");
   status.textContent = response.ok ? "Saved" : (await response.json()).detail || "Could not save";
   setTimeout(() => { status.textContent = ""; }, 3500);
@@ -253,7 +254,7 @@ if (testEmailBtn) {
     };
 
     try {
-      const response = await fetch("/api/email/test", {
+      const response = await fetch(`${API_BASE}/email/test`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
