@@ -94,7 +94,7 @@ def public_settings(settings: Settings) -> dict[str, Any]:
 
 def load_persisted_settings(settings: Settings, db_path: str) -> None:
     config_path = Path(".sms-relay-settings.json")
-    if not config_path.exists():
+    if not config_path.is_file():
         return
     values = json.loads(config_path.read_text())
     for name in EDITABLE_FIELDS:

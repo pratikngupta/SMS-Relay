@@ -95,6 +95,10 @@
             <label>SMTP password<input name="smtp_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
             <label>From address<input name="smtp_from" type="email" placeholder="relay@example.com"></label>
             <label class="checkbox"><input name="smtp_use_tls" type="checkbox"> Use TLS</label>
+            <div class="test-email-box">
+              <button id="testEmailBtn" class="secondary-btn" type="button">Test email delivery</button>
+              <div id="testEmailStatus" class="test-email-status" role="status" aria-live="polite"></div>
+            </div>
           </fieldset>
         </div>
         <div class="form-actions"><span id="saveStatus" class="muted"></span><button class="primary" type="submit">Save configuration</button></div>

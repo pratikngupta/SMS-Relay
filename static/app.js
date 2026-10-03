@@ -230,5 +230,52 @@ $("#settingsForm").addEventListener("submit", async (event) => {
   setTimeout(() => { status.textContent = ""; }, 3500);
 });
 
+const testEmailBtn = $("#testEmailBtn");
+if (testEmailBtn) {
+  testEmailBtn.addEventListener("click", async () => {
+    const statusEl = $("#testEmailStatus");
+    const form = $("#settingsForm");
+    const originalText = testEmailBtn.textContent;
+
+    testEmailBtn.disabled = true;
+    testEmailBtn.textContent = "Sending test email...";
+    statusEl.className = "test-email-status pending";
+    statusEl.textContent = "Connecting to SMTP server and sending test email...";
+
+    const payload = {
+      forwarding_email: form.elements.forwarding_email ? form.elements.forwarding_email.value.trim() : "",
+      smtp_host: form.elements.smtp_host ? form.elements.smtp_host.value.trim() : "",
+      smtp_port: form.elements.smtp_port && form.elements.smtp_port.value ? Number(form.elements.smtp_port.value) : undefined,
+      smtp_username: form.elements.smtp_username ? form.elements.smtp_username.value.trim() : "",
+      smtp_password: form.elements.smtp_password ? form.elements.smtp_password.value : "",
+      smtp_from: form.elements.smtp_from ? form.elements.smtp_from.value.trim() : "",
+      smtp_use_tls: form.elements.smtp_use_tls ? form.elements.smtp_use_tls.checked : false,
+    };
+
+    try {
+      const response = await fetch("/api/email/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        statusEl.className = "test-email-status success";
+        statusEl.textContent = `✓ ${data.message || "Test email sent successfully!"}`;
+      } else {
+        statusEl.className = "test-email-status error";
+        statusEl.textContent = `✗ ${data.message || data.detail || "Failed to send test email."}`;
+      }
+    } catch (err) {
+      statusEl.className = "test-email-status error";
+      statusEl.textContent = `✗ Network error: ${err.message}`;
+    } finally {
+      testEmailBtn.disabled = false;
+      testEmailBtn.textContent = originalText;
+    }
+  });
+}
+
+
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char])); }
 loadMessages(); setInterval(loadMessages, 5000); setInterval(loadLogs, 5000);

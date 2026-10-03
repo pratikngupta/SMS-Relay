@@ -13,7 +13,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.config import Settings, SettingsUpdate, get_api_tokens, load_persisted_settings, public_settings, save_settings
 from app.database import find_logs, find_messages, init_db, insert_message, record_log
-from app.email_forwarder import forward_sms
+from app.email_forwarder import forward_sms, send_test_email
 
 
 settings = Settings()
@@ -444,6 +444,39 @@ def update_settings(
     init_db(settings)
     record_log(settings, "INFO", "Configuration updated", "Settings changed from the web UI")
     return public_settings(settings)
+
+
+class EmailTestPayload(BaseModel):
+    forwarding_email: Optional[str] = None
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
+    smtp_username: Optional[str] = None
+    smtp_password: Optional[str] = None
+    smtp_from: Optional[str] = None
+    smtp_use_tls: Optional[bool] = None
+
+
+@app.post("/api/email/test")
+def test_email(
+    payload: EmailTestPayload,
+    _: Annotated[None, Depends(verify_dashboard_access)],
+):
+    success, message = send_test_email(
+        settings=settings,
+        override_forwarding_email=payload.forwarding_email,
+        override_smtp_host=payload.smtp_host,
+        override_smtp_port=payload.smtp_port,
+        override_smtp_username=payload.smtp_username,
+        override_smtp_password=payload.smtp_password,
+        override_smtp_from=payload.smtp_from,
+        override_smtp_use_tls=payload.smtp_use_tls,
+    )
+    level = "INFO" if success else "WARNING"
+    record_log(settings, level, "Email test attempt", message)
+    if not success:
+        return JSONResponse(status_code=400, content={"success": False, "message": message})
+    return {"success": True, "message": message}
+
 
 
 @app.get("/", response_class=FileResponse)
