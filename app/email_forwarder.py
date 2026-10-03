@@ -7,7 +7,7 @@ from .config import Settings
 logger = logging.getLogger("sms_gateway")
 
 
-def forward_sms(settings: Settings, sender: str, message: str) -> bool:
+def forward_sms(settings: Settings, sender: str, message: str, device_name: str | None = None) -> bool:
     if not settings.forwarding_email or not settings.smtp_host:
         return False
 
@@ -16,8 +16,10 @@ def forward_sms(settings: Settings, sender: str, message: str) -> bool:
     email = EmailMessage()
     email["From"] = sender_address
     email["To"] = ", ".join(recipients)
-    email["Subject"] = f"SMS from {sender}"
-    email.set_content(f"Sender: {sender}\n\n{message}")
+    device_tag = f" [{device_name}]" if device_name else ""
+    email["Subject"] = f"SMS from {sender}{device_tag}"
+    device_header = f"Device: {device_name}\n" if device_name else ""
+    email.set_content(f"{device_header}Sender: {sender}\n\n{message}")
 
     try:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:

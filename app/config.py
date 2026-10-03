@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     api_token: str = ""
     admin_token: str = ""
     allow_tunnel_dashboard: bool = False
+    cf_access_client_id: str = ""
+    cf_access_client_secret: str = ""
     rate_limit_per_minute: int = Field(default=60, ge=0, le=1000)
     max_payload_bytes: int = Field(default=65536, ge=1024, le=1048576)
     db_path: str = "sms_archive.db"
@@ -33,6 +35,8 @@ class SettingsUpdate(BaseModel):
     api_token: str = ""
     admin_token: str = ""
     allow_tunnel_dashboard: bool = False
+    cf_access_client_id: str = ""
+    cf_access_client_secret: str = ""
     rate_limit_per_minute: int = Field(default=60, ge=0, le=1000)
     db_path: str = Field(min_length=1)
     host: str = Field(min_length=1)
@@ -68,13 +72,23 @@ class SettingsUpdate(BaseModel):
 EDITABLE_FIELDS = tuple(SettingsUpdate.model_fields)
 
 
+def get_api_tokens(token_str: str) -> list[str]:
+    if not token_str:
+        return []
+    return [t.strip() for t in re.split(r"[,;\n]+", token_str) if t.strip()]
+
+
 def public_settings(settings: Settings) -> dict[str, Any]:
     values = settings.model_dump()
     values["api_token"] = ""
     values["admin_token"] = ""
+    values["cf_access_client_secret"] = ""
     values["smtp_password"] = ""
-    values["has_api_token"] = bool(settings.api_token)
+    tokens = get_api_tokens(settings.api_token)
+    values["has_api_token"] = bool(tokens)
+    values["api_token_count"] = len(tokens)
     values["has_admin_token"] = bool(settings.admin_token)
+    values["has_cf_access_secret"] = bool(settings.cf_access_client_secret)
     return values
 
 

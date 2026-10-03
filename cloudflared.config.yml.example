@@ -7,9 +7,9 @@ credentials-file: /path/to/<YOUR-TUNNEL-UUID>.json
 
 # Ingress rules evaluate in order from top to bottom
 ingress:
-  # 1. Allow the SMS ingestion endpoint
+  # 1. Allow the SMS ingestion & heartbeat endpoints
   - hostname: sms.yourdomain.com
-    path: ^/api/sms$
+    path: ^/api/(sms|heartbeat)$
     service: http://127.0.0.1:8000
 
   # 2. Allow health/heartbeat checks (useful for uptime monitoring)

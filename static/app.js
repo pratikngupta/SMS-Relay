@@ -1,4 +1,4 @@
-const state = { search: "" };
+const state = { search: "", selectedDevice: null, lastHealth: null };
 const $ = (selector) => document.querySelector(selector);
 $("#webhookUrl").value = `${window.location.origin}/api/sms`;
 
@@ -11,14 +11,26 @@ $("#copyWebhook").addEventListener("click", async () => {
 async function loadMessages() {
   try {
     const query = state.search ? `?q=${encodeURIComponent(state.search)}` : "";
-    const [response, healthResponse] = await Promise.all([fetch(`/api/messages${query}`), fetch("/api/health")]);
+    const devQuery = state.selectedDevice ? `?device=${encodeURIComponent(state.selectedDevice)}` : "";
+    const [response, healthResponse] = await Promise.all([
+      fetch(`/api/messages${query}`),
+      fetch(`/api/health${devQuery}`),
+    ]);
     if (!response.ok) throw new Error("Request failed");
     const messages = await response.json();
     const health = healthResponse.ok ? await healthResponse.json() : null;
+    state.lastHealth = health;
     renderMessages(messages);
     renderHealth(health);
-    const battery = health?.battery_level == null ? "No heartbeat" : `${health.battery_level}% battery`;
-    $("#status").textContent = `Live · ${battery}`;
+
+    if (health?.devices_count > 1) {
+      $("#status").textContent = `Live · ${health.devices_count} phones active`;
+    } else if (health?.battery_level != null) {
+      const chargingIcon = health.is_charging ? " ⚡" : "";
+      $("#status").textContent = `Live · ${health.device_name || "Phone"} (${health.battery_level}%${chargingIcon})`;
+    } else {
+      $("#status").textContent = "Waiting for phone";
+    }
     $("#statusDot").classList.add("live");
   } catch {
     $("#status").textContent = "Connection paused";
@@ -27,27 +39,114 @@ async function loadMessages() {
 }
 
 function renderHealth(health) {
-  const hasHeartbeat = health?.battery_level != null;
-  const isConnected = hasHeartbeat && health.signal_status === "Connected";
-  $("#healthSummary").textContent = hasHeartbeat ? (isConnected ? "Device connected" : "Device has no signal") : "Waiting for heartbeat";
+  if (!health) {
+    $("#healthSummary").textContent = "Waiting for heartbeat";
+    $("#healthSummaryDetail").textContent = "No device data has been received yet";
+    $("#healthSummaryDot").className = "health-summary-dot";
+    $("#deviceSwitcher").hidden = true;
+    return;
+  }
+
+  // Handle multi-device pills switcher
+  const devices = health.devices || {};
+  const deviceNames = Object.keys(devices);
+  const switcher = $("#deviceSwitcher");
+  const pillsContainer = $("#devicePills");
+
+  if (deviceNames.length > 0) {
+    switcher.hidden = false;
+    if (!state.selectedDevice || !devices[state.selectedDevice]) {
+      state.selectedDevice = health.selected_device || deviceNames[0];
+    }
+    pillsContainer.innerHTML = deviceNames.map((name) => {
+      const d = devices[name];
+      const isSelected = name === state.selectedDevice;
+      const isHealthy = d.status === "healthy";
+      const chg = d.is_charging ? " ⚡" : "";
+      return `<button type="button" class="device-pill ${isSelected ? "active" : ""}" data-device="${escapeHtml(name)}">
+        <span class="device-pill-dot ${isHealthy ? "" : "degraded"}"></span>
+        <span>${escapeHtml(name)} (${d.battery_level}%${chg})</span>
+      </button>`;
+    }).join("");
+
+    pillsContainer.querySelectorAll(".device-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedDevice = btn.dataset.device;
+        loadHealth();
+      });
+    });
+  } else {
+    switcher.hidden = true;
+  }
+
+  // Determine active device data to display in cards
+  const activeDev = (state.selectedDevice && devices[state.selectedDevice])
+    ? devices[state.selectedDevice]
+    : health;
+
+  const hasHeartbeat = activeDev?.battery_level != null;
+  const isConnected = hasHeartbeat && activeDev.signal_status === "Connected";
+  const isServiceActive = hasHeartbeat && activeDev.service_enabled !== false;
+
+  let summaryText = "Waiting for heartbeat";
+  if (hasHeartbeat) {
+    if (!isServiceActive) {
+      summaryText = `Forwarding paused on ${activeDev.device_name || "phone"}`;
+    } else if (isConnected) {
+      summaryText = `${activeDev.device_name || "Device"} connected & active`;
+    } else {
+      summaryText = `${activeDev.device_name || "Device"} has no signal`;
+    }
+  }
+
+  $("#healthSummary").textContent = summaryText;
   $("#healthSummaryDetail").textContent = hasHeartbeat
-    ? `${health.device_name} · ${health.network_connection_mode}`
+    ? `${activeDev.device_name} · ${activeDev.android_version || activeDev.device_type} · ${activeDev.network_connection_mode} mode`
     : "No device data has been received yet";
-  $("#healthSummaryDot").classList.toggle("connected", isConnected);
-  $("#healthSummaryDot").classList.toggle("degraded", hasHeartbeat && !isConnected);
-  $("#healthDevice").textContent = hasHeartbeat ? `${health.device_name} · ${health.device_type}` : "Unknown";
-  $("#healthStatus").textContent = hasHeartbeat ? health.signal_status : "Unknown";
-  $("#healthBattery").textContent = hasHeartbeat ? `${health.battery_level}%` : "--";
-  $("#healthNetwork").textContent = hasHeartbeat ? `${health.signal_status} · ${health.network_connection_mode}` : "Unknown";
-  $("#healthLatency").textContent = hasHeartbeat ? `${health.latency_ms} ms` : "--";
+
+  $("#healthSummaryDot").classList.toggle("connected", isConnected && isServiceActive);
+  $("#healthSummaryDot").classList.toggle("degraded", hasHeartbeat && (!isConnected || !isServiceActive));
+
+  $("#healthDevice").textContent = hasHeartbeat ? activeDev.device_name : "Unknown";
+  $("#healthOs").textContent = hasHeartbeat ? (activeDev.android_version || activeDev.device_type) : "--";
+
+  $("#healthService").textContent = hasHeartbeat ? (activeDev.service_enabled ? "Active" : "Paused") : "Unknown";
+  $("#healthServiceDetail").textContent = hasHeartbeat ? (activeDev.service_enabled ? "SMS forwarding running" : "Forwarding toggle is OFF") : "--";
+
+  $("#healthStatus").textContent = hasHeartbeat ? activeDev.signal_status : "Unknown";
+  $("#healthNetwork").textContent = hasHeartbeat ? `${activeDev.network_connection_mode} mode` : "--";
+
+  const chargeText = activeDev?.is_charging ? `Charging (${activeDev.charge_type})` : (activeDev?.charge_type || "Unplugged");
+  const tempText = activeDev?.battery_temp_c != null ? ` · ${activeDev.battery_temp_c}°C` : "";
+  $("#healthBattery").textContent = hasHeartbeat ? `${activeDev.battery_level}%` : "--";
+  $("#healthPower").textContent = hasHeartbeat ? `${chargeText}${tempText}` : "--";
+
+  $("#healthSmsStats").textContent = hasHeartbeat && activeDev.total_received != null
+    ? `${activeDev.total_forwarded ?? 0} / ${activeDev.total_received} forwarded`
+    : "--";
+  $("#healthSmsFailed").textContent = hasHeartbeat && activeDev.total_failed != null
+    ? `${activeDev.total_failed} failed attempts`
+    : "--";
+
+  $("#healthStorage").textContent = hasHeartbeat && activeDev.free_storage_gb != null
+    ? `${activeDev.free_storage_gb} GB free`
+    : "--";
+
+  $("#healthUptime").textContent = hasHeartbeat && activeDev.uptime_hours != null
+    ? `${activeDev.uptime_hours} hrs uptime`
+    : "--";
+
+  $("#healthLatency").textContent = hasHeartbeat ? `${activeDev.latency_ms} ms` : "--";
   $("#healthTimestamp").textContent = hasHeartbeat
-    ? new Date(health.timestamp).toLocaleString()
+    ? new Date(activeDev.timestamp).toLocaleString()
     : "No heartbeat received";
+  $("#healthIp").textContent = hasHeartbeat && activeDev.client_ip ? `IP: ${activeDev.client_ip}` : "--";
 }
 
 async function loadHealth() {
   try {
-    const response = await fetch("/api/health");
+    const devQuery = state.selectedDevice ? `?device=${encodeURIComponent(state.selectedDevice)}` : "";
+    const response = await fetch(`/api/health${devQuery}`);
     if (!response.ok) throw new Error("Request failed");
     renderHealth(await response.json());
   } catch {
@@ -58,12 +157,17 @@ async function loadHealth() {
 function renderMessages(messages) {
   $("#messageCount").textContent = messages.length;
   $("#messageList").innerHTML = messages.length ? messages.map((message) => `
-    <article class="message"><div class="sender">${escapeHtml(message.sender)}</div>
-    <div class="message-body">${escapeHtml(message.message)}</div>
-    <div class="message-meta">
-      <time class="timestamp">${escapeHtml(message.received_at)}</time>
-      ${message.client_ip ? `<div class="client-ip">IP: ${escapeHtml(message.client_ip)}</div>` : ""}
-    </div></article>`).join("") : '<p class="empty">No messages found.</p>';
+    <article class="message">
+      <div class="sender-col">
+        <div class="sender">${escapeHtml(message.sender)}</div>
+        ${message.device_name ? `<span class="device-tag">📱 ${escapeHtml(message.device_name)}</span>` : ""}
+      </div>
+      <div class="message-body">${escapeHtml(message.message)}</div>
+      <div class="message-meta">
+        <time class="timestamp">${escapeHtml(message.received_at)}</time>
+        ${message.client_ip ? `<div class="client-ip">IP: ${escapeHtml(message.client_ip)}</div>` : ""}
+      </div>
+    </article>`).join("") : '<p class="empty">No messages found.</p>';
 }
 
 async function loadSettings() {
@@ -118,6 +222,7 @@ $("#settingsForm").addEventListener("submit", async (event) => {
   data.allow_tunnel_dashboard = form.elements.allow_tunnel_dashboard ? form.elements.allow_tunnel_dashboard.checked : false;
   if (!data.api_token) delete data.api_token;
   if (!data.admin_token) delete data.admin_token;
+  if (!data.cf_access_client_secret) delete data.cf_access_client_secret;
   if (!data.smtp_password) delete data.smtp_password;
   const response = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
   const status = $("#saveStatus");

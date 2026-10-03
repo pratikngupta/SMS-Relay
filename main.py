@@ -1,4 +1,5 @@
 import logging
+import re
 import secrets
 import time
 from collections import defaultdict
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.staticfiles import StaticFiles
 
-from app.config import Settings, SettingsUpdate, load_persisted_settings, public_settings, save_settings
+from app.config import Settings, SettingsUpdate, get_api_tokens, load_persisted_settings, public_settings, save_settings
 from app.database import find_logs, find_messages, init_db, insert_message, record_log
 from app.email_forwarder import forward_sms
 
@@ -112,32 +113,50 @@ def verify_ingestion_auth(
     request: Request,
     authorization: Annotated[Optional[str], Header()] = None,
     x_api_token: Annotated[Optional[str], Header()] = None,
+    cf_access_client_id: Annotated[Optional[str], Header(alias="cf-access-client-id")] = None,
+    cf_access_client_secret: Annotated[Optional[str], Header(alias="cf-access-client-secret")] = None,
 ):
-    """Authenticate incoming webhook payloads via Bearer token or X-API-Token header."""
+    """
+    Authenticate incoming webhook payloads via:
+    1. Cloudflare Access Service Token headers (if configured)
+    2. Bearer token or X-API-Token header (if SMS_API_TOKEN configured)
+    """
     is_external_tunnel = bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
 
-    if not settings.api_token:
-        if is_external_tunnel:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required: SMS_API_TOKEN must be configured to receive requests over Cloudflare Tunnel.",
-            )
-        return
+    # 1. Cloudflare Access Service Token verification
+    if settings.cf_access_client_id and settings.cf_access_client_secret:
+        if (
+            cf_access_client_id
+            and cf_access_client_secret
+            and secrets.compare_digest(cf_access_client_id, settings.cf_access_client_id)
+            and secrets.compare_digest(cf_access_client_secret, settings.cf_access_client_secret)
+        ):
+            return
 
-    token = None
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.removeprefix("Bearer ").strip()
-    elif x_api_token:
-        token = x_api_token.strip()
+    # 2. API Token verification (supports single or multiple comma/newline-separated mobile tokens)
+    valid_tokens = [t.strip() for t in re.split(r"[,;\n]+", settings.api_token) if t.strip()]
+    if valid_tokens:
+        token = None
+        if authorization and authorization.startswith("Bearer "):
+            token = authorization.removeprefix("Bearer ").strip()
+        elif x_api_token:
+            token = x_api_token.strip()
 
-    if not token:
+        if token and any(secrets.compare_digest(token, vt) for vt in valid_tokens):
+            return
+
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing Authorization header or X-API-Token",
+            status_code=status.HTTP_401_UNAUTHORIZED if not token else status.HTTP_403_FORBIDDEN,
+            detail="Missing or invalid authentication token (Bearer token, X-API-Token, or Cloudflare Access credentials)",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    if not secrets.compare_digest(token, settings.api_token):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Invalid token")
+
+    # 3. If neither CF Access nor API token is configured on server:
+    if is_external_tunnel:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required: SMS_API_TOKEN or Cloudflare Access credentials must be configured to receive requests over Cloudflare Tunnel.",
+        )
 
 
 def verify_dashboard_access(
@@ -165,7 +184,12 @@ def verify_dashboard_access(
         elif x_admin_token:
             token = x_admin_token.strip()
 
-        if not token or not (secrets.compare_digest(token, settings.admin_token) or secrets.compare_digest(token, settings.api_token)):
+        valid_tokens = [t.strip() for t in re.split(r"[,;\n]+", settings.api_token) if t.strip()]
+        token_match = token and (
+            secrets.compare_digest(token, settings.admin_token)
+            or any(secrets.compare_digest(token, vt) for vt in valid_tokens)
+        )
+        if not token_match:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Unauthorized: Admin token required for external dashboard access",
@@ -176,30 +200,76 @@ class SmsPayload(BaseModel):
     sender: str = Field(..., min_length=1, max_length=64)
     message: str = Field(..., min_length=1)
     timestamp: int = Field(..., gt=0)
+    device_name: Optional[str] = Field(None, max_length=120)
 
 
 class HeartbeatPayload(BaseModel):
-    type: str = Field("heartbeat", pattern="^heartbeat$")
+    type: Literal["heartbeat"] = "heartbeat"
     device_name: str = Field(..., min_length=1, max_length=120)
-    device_type: Literal["Android"]
+    device_type: Literal["Android"] = "Android"
+    android_version: str = Field(default="Unknown", min_length=1, max_length=120)
     battery_level: int = Field(..., ge=0, le=100)
-    signal_status: Literal["Connected", "No Signal"]
-    network_connection_mode: Literal["Wi-Fi", "Cellular", "Ethernet", "Disconnected"]
+    is_charging: bool = False
+    charge_type: Literal["AC Wall Charger", "USB", "Wireless", "Unplugged"] | str = "Unplugged"
+    battery_temp_c: float = 0.0
+    network_connection_mode: Literal["Wi-Fi", "Cellular", "Ethernet", "Disconnected"] | str = "Wi-Fi"
+    signal_status: Literal["Connected", "No Signal"] | str = "Connected"
+    uptime_hours: float = Field(default=0.0, ge=0)
+    free_storage_gb: float = Field(default=0.0, ge=0)
+    service_enabled: bool = True
+    total_received: int = Field(default=0, ge=0)
+    total_forwarded: int = Field(default=0, ge=0)
+    total_failed: int = Field(default=0, ge=0)
     latency_ms: int = Field(..., ge=0)
     timestamp: int = Field(..., gt=0)
 
 
-latest_heartbeat: HeartbeatPayload | None = None
-latest_heartbeat_ip: str | None = None
+# Multi-device heartbeat registry: device_name -> {payload, client_ip, cf_ray, last_seen}
+devices_heartbeats: dict[str, dict] = {}
+
+
+def process_heartbeat(payload: HeartbeatPayload, request: Request) -> dict[str, str]:
+    client_ip = extract_client_ip(request)
+    cf_ray = extract_cf_ray(request)
+
+    devices_heartbeats[payload.device_name] = {
+        "payload": payload,
+        "client_ip": client_ip,
+        "cf_ray": cf_ray,
+        "last_seen": time.time(),
+    }
+
+    charging_info = f", {payload.charge_type}" if payload.is_charging else " (Unplugged)"
+    service_status = "ACTIVE" if payload.service_enabled else "PAUSED"
+    log_detail = (
+        f"Device: {payload.device_name} [{payload.android_version}] ({client_ip}, Ray: {cf_ray}) | "
+        f"Battery: {payload.battery_level}%{charging_info} ({payload.battery_temp_c}°C) | "
+        f"Net: {payload.network_connection_mode} ({payload.signal_status}) | "
+        f"Service: {service_status} | "
+        f"Forwarded: {payload.total_forwarded}/{payload.total_received} (Failed: {payload.total_failed}) | "
+        f"Latency: {payload.latency_ms}ms"
+    )
+    record_log(settings, "INFO", "Heartbeat received", log_detail)
+    logger.info(
+        "Received heartbeat from %s [%s] (%s, Ray: %s) with %s%% battery (%s, %s°C, %sms)",
+        payload.device_name,
+        payload.android_version,
+        client_ip,
+        cf_ray,
+        payload.battery_level,
+        payload.charge_type,
+        payload.battery_temp_c,
+        payload.latency_ms,
+    )
+    return {"status": "success"}
 
 
 @app.post("/api/sms", status_code=status.HTTP_201_CREATED)
 def receive_sms(
-    payload: SmsPayload | HeartbeatPayload,
+    payload: HeartbeatPayload | SmsPayload,
     request: Request,
     _: Annotated[None, Depends(verify_ingestion_auth)],
 ):
-    global latest_heartbeat, latest_heartbeat_ip
     client_ip = extract_client_ip(request)
     cf_ray = extract_cf_ray(request)
 
@@ -213,47 +283,128 @@ def receive_sms(
         )
 
     if isinstance(payload, HeartbeatPayload):
-        latest_heartbeat = payload
-        latest_heartbeat_ip = client_ip
-        record_log(
-            settings,
-            "INFO",
-            "Heartbeat received",
-            f"Device: {payload.device_name} ({client_ip}, Ray: {cf_ray}) | Battery: {payload.battery_level}%",
-        )
-        logger.info("Received heartbeat from %s (%s, Ray: %s) with %s%% battery", payload.device_name, client_ip, cf_ray, payload.battery_level)
-        return {"status": "success"}
+        return process_heartbeat(payload, request)
 
-    record_id = insert_message(settings, payload.sender, payload.message, payload.timestamp, client_ip=client_ip)
-    forwarded = forward_sms(settings, payload.sender, payload.message)
-    record_log(settings, "INFO", "SMS received", f"Message #{record_id} from {payload.sender} via {client_ip} (Ray: {cf_ray})")
+    device_name = payload.device_name or request.headers.get("x-device-name") or request.headers.get("device-name")
+    if device_name:
+        device_name = device_name.strip()
+
+    record_id = insert_message(
+        settings,
+        payload.sender,
+        payload.message,
+        payload.timestamp,
+        client_ip=client_ip,
+        device_name=device_name,
+    )
+    forwarded = forward_sms(settings, payload.sender, payload.message, device_name=device_name)
+    origin_desc = f" on {device_name}" if device_name else ""
+    record_log(settings, "INFO", "SMS received", f"Message #{record_id} from {payload.sender}{origin_desc} via {client_ip} (Ray: {cf_ray})")
     if settings.forwarding_email and settings.smtp_host:
         level = "INFO" if forwarded else "ERROR"
         record_log(settings, level, "Email forwarding", f"Forwarding to {settings.forwarding_email}")
-    logger.info("Received SMS #%s from %s via IP %s (Ray: %s)", record_id, payload.sender, client_ip, cf_ray)
+    logger.info("Received SMS #%s from %s%s via IP %s (Ray: %s)", record_id, payload.sender, origin_desc, client_ip, cf_ray)
     return {"status": "success", "id": record_id}
 
 
+@app.post("/api/heartbeat", status_code=status.HTTP_200_OK)
+def receive_heartbeat_post(
+    payload: HeartbeatPayload,
+    request: Request,
+    _: Annotated[None, Depends(verify_ingestion_auth)],
+):
+    client_ip = extract_client_ip(request)
+    if not rate_limiter.is_allowed(client_ip, settings.rate_limit_per_minute):
+        record_log(settings, "WARNING", "Rate limit exceeded", f"IP {client_ip} exceeded {settings.rate_limit_per_minute} req/min")
+        logger.warning("Rate limit exceeded for IP %s on /api/heartbeat", client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please throttle your requests.",
+        )
+    return process_heartbeat(payload, request)
+
+
 @app.get("/api/health")
-def get_health(request: Request):
-    if latest_heartbeat is None:
+def get_health(request: Request, device: Optional[str] = Query(None, description="Specific device name")):
+    if not devices_heartbeats:
         return {
             "status": "unknown",
+            "devices_count": 0,
+            "devices": {},
             "device_name": None,
             "device_type": None,
+            "android_version": None,
             "battery_level": None,
-            "signal_status": None,
+            "is_charging": None,
+            "charge_type": None,
+            "battery_temp_c": None,
             "network_connection_mode": None,
+            "signal_status": None,
+            "uptime_hours": None,
+            "free_storage_gb": None,
+            "service_enabled": None,
+            "total_received": None,
+            "total_forwarded": None,
+            "total_failed": None,
             "latency_ms": None,
             "timestamp": None,
             "client_ip": None,
         }
-    status_value = "healthy" if latest_heartbeat.signal_status == "Connected" else "degraded"
+
+    all_devices = {}
+    any_healthy = False
+    all_healthy = True
+
+    for name, data in devices_heartbeats.items():
+        dev_p = data["payload"]
+        is_healthy = (dev_p.signal_status == "Connected" and dev_p.service_enabled)
+        if is_healthy:
+            any_healthy = True
+        else:
+            all_healthy = False
+
+        all_devices[name] = {
+            "status": "healthy" if is_healthy else "degraded",
+            "client_ip": data["client_ip"],
+            "cf_ray": data["cf_ray"],
+            "last_seen_seconds_ago": round(time.time() - data["last_seen"], 1),
+            **dev_p.model_dump(),
+        }
+
+    overall_status = "healthy" if all_healthy else ("degraded" if any_healthy else "degraded")
+
+    # Select requested device or the most recently seen device
+    selected_name = device if (device and device in devices_heartbeats) else max(
+        devices_heartbeats.keys(), key=lambda k: devices_heartbeats[k]["last_seen"]
+    )
+    selected_data = devices_heartbeats[selected_name]
+    selected_payload = selected_data["payload"]
+
     return {
-        "status": status_value,
-        "client_ip": latest_heartbeat_ip,
-        **latest_heartbeat.model_dump(),
+        "status": overall_status,
+        "devices_count": len(devices_heartbeats),
+        "devices": all_devices,
+        "selected_device": selected_name,
+        "client_ip": selected_data["client_ip"],
+        **selected_payload.model_dump(),
     }
+
+
+@app.get("/api/devices")
+def get_devices():
+    """Return all registered mobile devices and their latest status."""
+    devices_list = []
+    for name, data in devices_heartbeats.items():
+        dev_p = data["payload"]
+        is_healthy = (dev_p.signal_status == "Connected" and dev_p.service_enabled)
+        devices_list.append({
+            "device_name": name,
+            "status": "healthy" if is_healthy else "degraded",
+            "client_ip": data["client_ip"],
+            "last_seen_seconds_ago": round(time.time() - data["last_seen"], 1),
+            **dev_p.model_dump(),
+        })
+    return devices_list
 
 
 @app.get("/api/messages")

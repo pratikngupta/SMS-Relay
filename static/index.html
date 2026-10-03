@@ -45,17 +45,24 @@
 
     <section id="statusView" class="view" hidden>
       <div class="toolbar">
-        <div><p class="section-kicker">DEVICE HEALTH</p><h2>Heartbeat status</h2></div>
-        <span class="muted">Latest health ping from the phone</span>
+        <div><p class="section-kicker">DEVICE HEALTH</p><h2>Mobile fleet & telemetry</h2></div>
+        <span class="muted" id="statusViewSubtitle">Live status & health telemetry from your connected phones</span>
+      </div>
+      <div class="device-switcher" id="deviceSwitcher" hidden>
+        <span class="device-switcher-label">Connected Phones:</span>
+        <div class="device-pills" id="devicePills"></div>
       </div>
       <div class="health-summary"><span id="healthSummaryDot" class="health-summary-dot"></span><div><strong id="healthSummary">Waiting for heartbeat</strong><span id="healthSummaryDetail">No device data has been received yet</span></div></div>
       <div class="status-grid">
-        <div class="status-item"><span class="status-label">Device</span><strong id="healthDevice">Unknown</strong></div>
-        <div class="status-item"><span class="status-label">Connection</span><strong id="healthStatus">Unknown</strong></div>
-        <div class="status-item"><span class="status-label">Battery</span><strong id="healthBattery">--</strong></div>
-        <div class="status-item"><span class="status-label">Network</span><strong id="healthNetwork">Unknown</strong></div>
-        <div class="status-item"><span class="status-label">Latency</span><strong id="healthLatency">--</strong></div>
-        <div class="status-item"><span class="status-label">Last heartbeat</span><strong id="healthTimestamp">No heartbeat received</strong></div>
+        <div class="status-item"><span class="status-label">Device & OS</span><strong id="healthDevice">Unknown</strong><span id="healthOs" class="status-sub">--</span></div>
+        <div class="status-item"><span class="status-label">Forwarding Service</span><strong id="healthService">Unknown</strong><span id="healthServiceDetail" class="status-sub">--</span></div>
+        <div class="status-item"><span class="status-label">Signal & Network</span><strong id="healthStatus">Unknown</strong><span id="healthNetwork" class="status-sub">--</span></div>
+        <div class="status-item"><span class="status-label">Battery & Power</span><strong id="healthBattery">--</strong><span id="healthPower" class="status-sub">--</span></div>
+        <div class="status-item"><span class="status-label">Phone SMS Stats</span><strong id="healthSmsStats">--</strong><span id="healthSmsFailed" class="status-sub">--</span></div>
+        <div class="status-item"><span class="status-label">Available Storage</span><strong id="healthStorage">--</strong><span class="status-sub">Internal Flash Memory</span></div>
+        <div class="status-item"><span class="status-label">Device Uptime</span><strong id="healthUptime">--</strong><span class="status-sub">Since Last Reboot</span></div>
+        <div class="status-item"><span class="status-label">Ping Latency</span><strong id="healthLatency">--</strong><span class="status-sub">Round-trip Server Response</span></div>
+        <div class="status-item"><span class="status-label">Last Heartbeat</span><strong id="healthTimestamp">No heartbeat received</strong><span id="healthIp" class="status-sub">--</span></div>
       </div>
     </section>
 
@@ -68,8 +75,10 @@
         <div class="settings-grid">
           <fieldset><legend>Gateway & Security</legend>
             <div class="webhook-row"><label class="webhook-url"><span>Webhook URL</span><input id="webhookUrl" type="text" readonly></label><button id="copyWebhook" class="copy-button" type="button">Copy</button></div>
-            <label>API token (for /api/sms)<input name="api_token" type="password" autocomplete="off" placeholder="Leave blank to keep current"></label>
+            <label>API tokens (comma-separated for multiple phones)<input name="api_token" type="password" autocomplete="off" placeholder="token1, token2 (leave blank to keep current)"></label>
             <label>Admin token (for remote dashboard)<input name="admin_token" type="password" autocomplete="off" placeholder="Leave blank to keep current"></label>
+            <label>CF Access Client ID<input name="cf_access_client_id" autocomplete="off" placeholder="Leave blank if not using Cloudflare Access"></label>
+            <label>CF Access Client Secret<input name="cf_access_client_secret" type="password" autocomplete="off" placeholder="Leave blank to keep current"></label>
             <label>Rate limit (requests/min per IP)<input name="rate_limit_per_minute" type="number" min="0" max="1000" required></label>
             <label class="checkbox"><input name="allow_tunnel_dashboard" type="checkbox"> Allow Dashboard via Public Cloudflare Tunnel</label>
             <label>Database path<input name="db_path" required></label>

@@ -16,9 +16,13 @@ A secure, deployment-ready SMS ingestion gateway and forwarding server built wit
   - In-memory sliding-window rate limiting (configurable requests/minute per client IP).
   - Maximum request body size enforcement (default 64 KB) to prevent memory exhaustion attacks.
   - Security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`).
-- **Flexible Authentication**:
-  - Supports both standard `Authorization: Bearer <token>` and `X-API-Token: <token>` headers (ideal for Android webhook apps).
+- **Flexible Authentication & Multi-Mobile Fleet Support**:
+  - Supports multiple mobile phones forwarding simultaneously.
+  - Configure one shared API token or multiple individual tokens (`SMS_API_TOKEN=token_phone1, token_phone2`).
+  - Supports both standard `Authorization: Bearer <token>` and `X-API-Token: <token>` headers.
   - Enforces mandatory token authentication on all requests arriving via external tunnels.
+  - Incoming SMS messages are attributed to their origin device (`device_name`) across the database, dashboard, and email notifications.
+  - Multi-device telemetry tracking: track battery, signal, storage, uptime, and latency per phone independently with a live device switcher.
 - **SQLite Archive with WAL Mode**:
   - Fast, concurrent message and audit log persistence with client IP attribution.
 - **Automated Email Forwarding**:
@@ -93,9 +97,9 @@ To expose `/api/sms` safely to your Android phone without exposing your inbox or
    credentials-file: /etc/cloudflared/<YOUR-TUNNEL-UUID>.json
 
    ingress:
-     # 1. Route the SMS ingestion endpoint
+     # 1. Route the SMS ingestion & heartbeat endpoints
      - hostname: sms.yourdomain.com
-       path: ^/api/sms$
+       path: ^/api/(sms|heartbeat)$
        service: http://127.0.0.1:8000
 
      # 2. Route the health check endpoint
@@ -147,8 +151,10 @@ Variables can be placed in `.env` or set as environment variables with the `SMS_
 
 | Variable | Default | Description |
 |---|---|---|
-| `SMS_API_TOKEN` | `""` | Secret token required for `/api/sms` ingestion |
+| `SMS_API_TOKEN` | `""` | Secret token(s) for `/api/sms` & `/api/heartbeat` (comma-separated for multiple phones) |
 | `SMS_ADMIN_TOKEN` | `""` | Secret token for remote dashboard access |
+| `SMS_CF_ACCESS_CLIENT_ID` | `""` | Optional Cloudflare Access Service Token Client ID |
+| `SMS_CF_ACCESS_CLIENT_SECRET` | `""` | Optional Cloudflare Access Service Token Client Secret |
 | `SMS_ALLOW_TUNNEL_DASHBOARD` | `false` | When `false`, blocks dashboard access via Cloudflare Tunnel |
 | `SMS_RATE_LIMIT_PER_MINUTE` | `60` | Max requests/min per IP on `/api/sms` (`0` disables) |
 | `SMS_MAX_PAYLOAD_BYTES` | `65536` | Max POST body size (64 KB) |
@@ -174,13 +180,15 @@ Variables can be placed in `.env` or set as environment variables with the `SMS_
 - **Headers**:
   - `Content-Type: application/json`
   - `Authorization: Bearer <API_TOKEN>` or `X-API-Token: <API_TOKEN>`
+  - `X-Device-Name: <phone-name>` (optional header alternative to `device_name` in body)
 
 **Request Body**:
 ```json
 {
   "sender": "+15551234567",
   "message": "Your verification code is 482910",
-  "timestamp": 1711972800000
+  "timestamp": 1711972800000,
+  "device_name": "Google Pixel 7"
 }
 ```
 
@@ -196,22 +204,65 @@ Variables can be placed in `.env` or set as environment variables with the `SMS_
 
 ### 2. Device Heartbeat & Telemetry
 
-- **Endpoint**: `POST /api/sms`
+- **Method**: `POST`
+- **Endpoints**: `POST /api/heartbeat` or `POST /api/sms`
 - **Headers**:
-  - `Content-Type: application/json`
-  - `Authorization: Bearer <API_TOKEN>` or `X-API-Token: <API_TOKEN>`
+  - `Content-Type: application/json; charset=utf-8`
+  - `Authorization: Bearer <your-token>` (if configured) or `X-API-Token: <your-token>`
+  - `CF-Access-Client-Id: <client-id>` (if using Cloudflare Access service tokens)
+  - `CF-Access-Client-Secret: <client-secret>` (if using Cloudflare Access service tokens)
 
-**Request Body**:
+**JSON Request Body**:
 ```json
 {
   "type": "heartbeat",
-  "device_name": "Pixel 7 Pro",
+  "device_name": "Google Pixel 7",
   "device_type": "Android",
-  "battery_level": 88,
-  "signal_status": "Connected",
+  "android_version": "Android 14 (API 34)",
+  "battery_level": 92,
+  "is_charging": true,
+  "charge_type": "AC Wall Charger",
+  "battery_temp_c": 31.5,
   "network_connection_mode": "Wi-Fi",
-  "latency_ms": 42,
-  "timestamp": 1711972800000
+  "signal_status": "Connected",
+  "uptime_hours": 48.2,
+  "free_storage_gb": 34.5,
+  "service_enabled": true,
+  "total_received": 142,
+  "total_forwarded": 140,
+  "total_failed": 2,
+  "latency_ms": 38,
+  "timestamp": 1710000000000
+}
+```
+
+#### Field Types & Descriptions
+
+| Field Name | Type | Description |
+|---|---|---|
+| `type` | string | Always `"heartbeat"` for health pings. |
+| `device_name` | string | Device manufacturer & model (e.g. `"Google Pixel 7"`). |
+| `device_type` | string | Always `"Android"`. |
+| `android_version` | string | OS version and API level (e.g. `"Android 14 (API 34)"`). |
+| `battery_level` | integer | Battery percentage (`0`–`100`). |
+| `is_charging` | boolean | `true` if plugged into power, `false` otherwise. |
+| `charge_type` | string | `"AC Wall Charger"`, `"USB"`, `"Wireless"`, or `"Unplugged"`. |
+| `battery_temp_c` | float | Battery temperature in Celsius (e.g. `31.5`). |
+| `network_connection_mode` | string | `"Wi-Fi"`, `"Cellular"`, `"Ethernet"`, or `"Disconnected"`. |
+| `signal_status` | string | `"Connected"` or `"No Signal"`. |
+| `uptime_hours` | float | Hours phone has been running since last reboot. |
+| `free_storage_gb` | float | Available internal storage space in GB. |
+| `service_enabled` | boolean | `true` if forwarding toggle is ON, `false` if PAUSED. |
+| `total_received` | integer | Total SMS messages received by the app. |
+| `total_forwarded` | integer | Total SMS messages successfully delivered to server. |
+| `total_failed` | integer | Total failed SMS forwarding attempts. |
+| `latency_ms` | integer | Measured round-trip response time to your server in ms. |
+| `timestamp` | integer | Epoch time in milliseconds when the payload was created. |
+
+**Success Response** (`200 OK` or `201 Created`):
+```json
+{
+  "status": "success"
 }
 ```
 
@@ -219,19 +270,49 @@ Variables can be placed in `.env` or set as environment variables with the `SMS_
 
 ### 3. Health & Telemetry Query
 
-- **Endpoint**: `GET /api/health`
+- **Endpoints**:
+  - `GET /api/health`: Overall system health and multi-device telemetry overview
+  - `GET /api/health?device=<device_name>`: Telemetry specifically for a named device
+  - `GET /api/devices`: List of all registered mobile devices and their latest status
+
 - **Response** (`200 OK`):
 ```json
 {
   "status": "healthy",
-  "client_ip": "198.51.100.42",
-  "device_name": "Pixel 7 Pro",
-  "device_type": "Android",
-  "battery_level": 88,
-  "signal_status": "Connected",
-  "network_connection_mode": "Wi-Fi",
-  "latency_ms": 42,
-  "timestamp": 1711972800000
+  "devices_count": 2,
+  "devices": {
+    "Google Pixel 7": {
+      "status": "healthy",
+      "battery_level": 92,
+      "is_charging": true,
+      "charge_type": "AC Wall Charger",
+      "battery_temp_c": 31.5,
+      "network_connection_mode": "Wi-Fi",
+      "signal_status": "Connected",
+      "uptime_hours": 48.2,
+      "free_storage_gb": 34.5,
+      "service_enabled": true,
+      "latency_ms": 38
+    },
+    "Samsung Galaxy S23": {
+      "status": "healthy",
+      "battery_level": 78,
+      "is_charging": false,
+      "charge_type": "Unplugged",
+      "battery_temp_c": 29.8,
+      "network_connection_mode": "Cellular",
+      "signal_status": "Connected",
+      "uptime_hours": 120.5,
+      "free_storage_gb": 58.2,
+      "service_enabled": true,
+      "latency_ms": 52
+    }
+  },
+  "selected_device": "Google Pixel 7",
+  "device_name": "Google Pixel 7",
+  "battery_level": 92,
+  "is_charging": true,
+  "timestamp": 1710000000000
 }
 ```
 
