@@ -1,0 +1,86 @@
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    api_token: str = ""
+    db_path: str = "sms_archive.db"
+    host: str = "0.0.0.0"
+    port: int = Field(default=8000, ge=1, le=65535)
+    log_level: str = "INFO"
+    forwarding_email: str | None = None
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: EmailStr | None = None
+    smtp_use_tls: bool = True
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="SMS_", extra="ignore")
+
+
+class SettingsUpdate(BaseModel):
+    api_token: str = ""
+    db_path: str = Field(min_length=1)
+    host: str = Field(min_length=1)
+    port: int = Field(ge=1, le=65535)
+    log_level: str = Field(pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
+    forwarding_email: str | None = None
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: EmailStr | None = None
+    smtp_use_tls: bool = True
+
+    @field_validator("forwarding_email", mode="before")
+    @classmethod
+    def validate_forwarding_emails(cls, value):
+        if not value:
+            return None
+        addresses = [item.strip() for item in re.split(r"[,;\n]+", str(value)) if item.strip()]
+        email_adapter = TypeAdapter(EmailStr)
+        try:
+            normalized = [str(email_adapter.validate_python(address)) for address in addresses]
+        except ValueError as error:
+            raise ValueError("Forwarding email addresses must be valid and comma-separated") from error
+        return ", ".join(normalized)
+
+    @field_validator("smtp_from", mode="before")
+    @classmethod
+    def empty_email_is_disabled(cls, value):
+        return value or None
+
+
+EDITABLE_FIELDS = tuple(SettingsUpdate.model_fields)
+
+
+def public_settings(settings: Settings) -> dict[str, Any]:
+    values = settings.model_dump()
+    values["api_token"] = ""
+    values["smtp_password"] = "" if settings.smtp_password else ""
+    return values
+
+
+def load_persisted_settings(settings: Settings, db_path: str) -> None:
+    config_path = Path(".sms-relay-settings.json")
+    if not config_path.exists():
+        return
+    values = json.loads(config_path.read_text())
+    for name in EDITABLE_FIELDS:
+        if name in values:
+            setattr(settings, name, values[name])
+
+
+def save_settings(settings: Settings, update: SettingsUpdate) -> None:
+    values = update.model_dump(mode="json")
+    Path(".sms-relay-settings.json").write_text(json.dumps(values, indent=2) + "\n")
+    for name, value in values.items():
+        setattr(settings, name, value)
+    logging.getLogger("sms_gateway").setLevel(settings.log_level)

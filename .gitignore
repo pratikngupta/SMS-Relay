@@ -1,0 +1,16 @@
+# Environments & Local Secrets
+.venv/
+venv/
+.env
+.sms-relay-settings.json
+
+# SQLite Database & Backups
+sms_archive.db*
+
+# Python cache & build
+__pycache__/
+*.py[cod]
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMS Relay</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">PRIVATE MESSAGE ROUTER</p>
+        <h1>SMS Relay</h1>
+        <p class="subtitle">A calm place to receive, search, and route your messages.</p>
+      </div>
+      <div class="pulse" title="Latest heartbeat from the phone"><span id="statusDot"></span><span id="status">Connecting</span></div>
+    </header>
+
+    <nav class="tabs" aria-label="Primary navigation">
+      <button class="tab active" data-view="inbox">Inbox <span id="messageCount">0</span></button>
+      <button class="tab" data-view="status">Status</button>
+      <button class="tab" data-view="logs">Logs <span id="logCount">0</span></button>
+      <button class="tab" data-view="settings">Configuration</button>
+    </nav>
+
+    <section id="inboxView" class="view active">
+      <div class="toolbar">
+        <div>
+          <p class="section-kicker">INBOX</p>
+          <h2>Recent messages</h2>
+        </div>
+        <label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="Search sender or content"></label>
+      </div>
+      <div class="message-list" id="messageList"></div>
+    </section>
+
+    <section id="logsView" class="view" hidden>
+      <div class="toolbar">
+        <div><p class="section-kicker">ACTIVITY</p><h2>System logs</h2></div>
+        <span class="muted">Latest application events</span>
+      </div>
+      <div class="log-list" id="logList"></div>
+    </section>
+
+    <section id="statusView" class="view" hidden>
+      <div class="toolbar">
+        <div><p class="section-kicker">DEVICE HEALTH</p><h2>Heartbeat status</h2></div>
+        <span class="muted">Latest health ping from the phone</span>
+      </div>
+      <div class="health-summary"><span id="healthSummaryDot" class="health-summary-dot"></span><div><strong id="healthSummary">Waiting for heartbeat</strong><span id="healthSummaryDetail">No device data has been received yet</span></div></div>
+      <div class="status-grid">
+        <div class="status-item"><span class="status-label">Device</span><strong id="healthDevice">Unknown</strong></div>
+        <div class="status-item"><span class="status-label">Connection</span><strong id="healthStatus">Unknown</strong></div>
+        <div class="status-item"><span class="status-label">Battery</span><strong id="healthBattery">--</strong></div>
+        <div class="status-item"><span class="status-label">Network</span><strong id="healthNetwork">Unknown</strong></div>
+        <div class="status-item"><span class="status-label">Latency</span><strong id="healthLatency">--</strong></div>
+        <div class="status-item"><span class="status-label">Last heartbeat</span><strong id="healthTimestamp">No heartbeat received</strong></div>
+      </div>
+    </section>
+
+    <section id="settingsView" class="view" hidden>
+      <div class="toolbar">
+        <div><p class="section-kicker">CONTROL PANEL</p><h2>Configuration</h2></div>
+        <span class="muted">Changes apply immediately. Host, port, and database path apply after restart.</span>
+      </div>
+      <form id="settingsForm">
+        <div class="settings-grid">
+          <fieldset><legend>Gateway</legend>
+            <div class="webhook-row"><label class="webhook-url"><span>Webhook URL</span><input id="webhookUrl" type="text" readonly></label><button id="copyWebhook" class="copy-button" type="button">Copy</button></div>
+            <label>API token<input name="api_token" type="password" autocomplete="off" placeholder="Leave blank to keep current"></label>
+            <label>Database path<input name="db_path" required></label>
+            <label>Bind host<input name="host" required></label>
+            <label>Port<input name="port" type="number" min="1" max="65535" required></label>
+            <label>Log level<select name="log_level"><option>DEBUG</option><option>INFO</option><option>WARNING</option><option>ERROR</option><option>CRITICAL</option></select></label>
+          </fieldset>
+          <fieldset><legend>Email forwarding</legend>
+            <p class="field-help">Each received SMS is sent to every address listed below. Separate addresses with commas or new lines.</p>
+            <label>Forwarding email addresses<textarea name="forwarding_email" rows="3" placeholder="you@example.com, team@example.com"></textarea></label>
+            <label>SMTP host<input name="smtp_host" placeholder="smtp.example.com"></label>
+            <label>SMTP port<input name="smtp_port" type="number" min="1" max="65535"></label>
+            <label>SMTP username<input name="smtp_username" autocomplete="off"></label>
+            <label>SMTP password<input name="smtp_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
+            <label>From address<input name="smtp_from" type="email" placeholder="relay@example.com"></label>
+            <label class="checkbox"><input name="smtp_use_tls" type="checkbox"> Use TLS</label>
+          </fieldset>
+        </div>
+        <div class="form-actions"><span id="saveStatus" class="muted"></span><button class="primary" type="submit">Save configuration</button></div>
+      </form>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
