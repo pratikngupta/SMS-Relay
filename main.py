@@ -137,8 +137,12 @@ def verify_ingestion_auth(
     valid_tokens = [t.strip() for t in re.split(r"[,;\n]+", settings.api_token) if t.strip()]
     if valid_tokens:
         token = None
-        if authorization and authorization.startswith("Bearer "):
-            token = authorization.removeprefix("Bearer ").strip()
+        if authorization:
+            auth_val = authorization.strip()
+            if auth_val.lower().startswith("bearer "):
+                token = auth_val[7:].strip()
+            else:
+                token = auth_val
         elif x_api_token:
             token = x_api_token.strip()
 
@@ -179,8 +183,12 @@ def verify_dashboard_access(
 
     if is_external_tunnel and settings.admin_token:
         token = None
-        if authorization and authorization.startswith("Bearer "):
-            token = authorization.removeprefix("Bearer ").strip()
+        if authorization:
+            auth_val = authorization.strip()
+            if auth_val.lower().startswith("bearer "):
+                token = auth_val[7:].strip()
+            else:
+                token = auth_val
         elif x_admin_token:
             token = x_admin_token.strip()
 
