@@ -487,7 +487,11 @@ def index(request: Request):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Dashboard is restricted to local network access. To enable via tunnel, set SMS_ALLOW_TUNNEL_DASHBOARD=true.",
         )
-    return FileResponse("static/index.html")
+    return FileResponse(
+        "static/index.html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache", "Expires": "0"},
+    )
+
 
 
 if __name__ == "__main__":
