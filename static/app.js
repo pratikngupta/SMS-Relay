@@ -1,8 +1,13 @@
-import { barChart, lineChart } from "./charts.js?v=5";
+import { barChart, lineChart, sparkline } from "./charts.js?v=6";
 
 const API = "/dashboard/api";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const VIEWS = ["inbox", "phone", "routing", "activity", "settings"];
+const VIEW_ALIASES = { phones: "phone", forwarding: "routing" }; // old bookmarks
+const PAGE_SIZE = 50;
+const CODE_TTL_SECONDS = 10 * 60; // most one-time codes expire within 10 minutes
 
 const state = {
   view: "inbox",
@@ -17,17 +22,19 @@ const state = {
   messages: [],
   hasMore: false,
   devices: [],
-  selectedDevice: null,
+  devicesLoaded: false,
+  selectedDevice: null, // phone shown in the strip and on the Phone page
+  stripHistory: [],
   historyHours: 72,
+  latestCode: null,
+  dismissedCodes: new Set(),
   channels: [],
   channelTypes: {},
   rules: [],
   logs: [],
   logLevel: "",
   logQ: "",
-  live: false,
 };
-const PAGE_SIZE = 50;
 
 // ------------------------------------------------------------------ helpers
 
@@ -51,19 +58,21 @@ function storage(key, value) {
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 const fullFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const clockFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 function relTime(seconds) {
   if (!seconds) return "";
   const date = new Date(seconds * 1000);
   const diff = (Date.now() - date.getTime()) / 1000;
   if (diff < 45) return "just now";
-  if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
-  if (diff < 6 * 3600) return `${Math.floor(diff / 3600)}h ${Math.round((diff % 3600) / 60)}m ago`;
+  if (diff < 3600) return `${Math.round(diff / 60)} min ago`;
+  if (diff < 6 * 3600) return `${Math.floor(diff / 3600)} h ${Math.round((diff % 3600) / 60)} min ago`;
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  if (date >= today) return timeFmt.format(date);
-  if (date >= new Date(today.getTime() - 86400000)) return `Yesterday ${timeFmt.format(date)}`;
-  return dayFmt.format(date);
+  if (date >= today) return `at ${timeFmt.format(date)}`;
+  if (date >= new Date(today.getTime() - 86400000)) return `yesterday at ${timeFmt.format(date)}`;
+  return `on ${dayFmt.format(date)}`;
 }
 const fullTime = (seconds) => (seconds ? fullFmt.format(new Date(seconds * 1000)) : "");
 const timeTag = (seconds) => `<time data-ts="${seconds || ""}" title="${escapeHtml(fullTime(seconds))}">${escapeHtml(relTime(seconds))}</time>`;
@@ -76,9 +85,14 @@ function refreshRelativeTimes() {
 }
 
 function duration(hours) {
-  if (hours == null) return "–";
-  if (hours < 48) return `${Math.round(hours)} h`;
+  if (hours == null) return "Unknown";
+  if (hours < 48) return `${Math.round(hours)} hours`;
   return `${Math.round(hours / 24)} days`;
+}
+
+function listJoin(items) {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
 function errorMessage(detail, fallback) {
@@ -138,8 +152,10 @@ async function copyText(text, label = "Copied") {
   try {
     await navigator.clipboard.writeText(text);
     toast(`${label}: ${text}`, { timeout: 2500 });
+    return true;
   } catch {
-    toast("Clipboard unavailable in this browser context", { tone: "error" });
+    toast("This browser blocked clipboard access. Select the text and copy it instead.", { tone: "error" });
+    return false;
   }
 }
 
@@ -156,6 +172,8 @@ function confirmDialog(title, text, confirmLabel = "Delete") {
     modal.showModal();
   });
 }
+
+const webhookUrl = () => `${location.origin}/api/sms`;
 
 // ------------------------------------------------------------------ auth
 
@@ -184,7 +202,7 @@ $("#loginForm").addEventListener("submit", async (event) => {
     boot();
   } catch (error) {
     if (!(error instanceof AuthRequired)) $("#loginError").textContent = error.message;
-    else { $("#loginError").textContent = "Invalid admin token"; $("#login").hidden = false; }
+    else { $("#loginError").textContent = "That admin token didn't match. Check it and try again."; $("#login").hidden = false; }
   }
 });
 
@@ -192,12 +210,15 @@ function renderIdentity() {
   const me = state.me;
   if (!me) return;
   const labels = {
-    "local": "Trusted local network",
-    "cloudflare-access": "Cloudflare Access",
-    "admin-token": "Admin token",
-    "admin-session": "Admin session",
+    "local": "Signed in from your local network",
+    "cloudflare-access": "Signed in with Cloudflare Access",
+    "admin-token": "Signed in with the admin token",
+    "admin-session": "Signed in with the admin token",
   };
-  $("#identity").innerHTML = `${icon(me.method === "local" ? "shield" : "user", "i")}<div><strong>${escapeHtml(me.method === "local" ? "Local access" : me.user)}</strong><span>${escapeHtml(labels[me.method] || me.method)}</span></div>`;
+  const name = me.method === "local" ? "Local network" : me.user;
+  const initial = (name.replace(/[^\p{L}\p{N}]/gu, "")[0] || "?").toUpperCase();
+  $("#identity").innerHTML = `<span class="avatar" aria-hidden="true">${escapeHtml(initial)}</span><span class="who">${escapeHtml(name)}</span>`;
+  $("#identity").title = labels[me.method] || "";
   $("#logoutBtn").hidden = !me.can_logout;
 }
 
@@ -211,52 +232,342 @@ $("#logoutBtn").addEventListener("click", async () => {
 // ------------------------------------------------------------------ theme
 
 const THEMES = ["", "light", "dark"];
+const THEME_NAMES = { "": "match system", light: "light", dark: "dark" };
 function applyTheme(theme) {
   if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme;
   storage("smsRelayTheme", theme || null);
-  const name = theme === "light" ? "Light" : theme === "dark" ? "Dark" : "System";
   const iconName = theme === "light" ? "sun" : theme === "dark" ? "moon" : "auto";
-  $("#themeToggle").innerHTML = `${icon(iconName)}<span>${name}</span>`;
-  $("#themeToggleMobile").innerHTML = icon(iconName, "i");
+  $("#themeToggle").innerHTML = icon(iconName, "i");
+  $("#themeToggle").setAttribute("aria-label", `Theme: ${THEME_NAMES[theme || ""]}`);
   $("#themeSelect").value = theme || "";
-  // Charts read CSS tokens at paint time; redraw so they pick up the new theme
-  if (state.stats) renderStats();
+  // Charts read CSS tokens at paint time; repaint the visible ones
+  renderPhoneStrip();
+  if (state.view === "activity") renderVolume();
+  if (state.view === "phone") loadHistory();
+  if (state.view === "routing") drawWires();
 }
-const cycleTheme = () => applyTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme || "") + 1) % THEMES.length]);
-$("#themeToggle").addEventListener("click", cycleTheme);
-$("#themeToggleMobile").addEventListener("click", cycleTheme);
+$("#themeToggle").addEventListener("click", () => applyTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme || "") + 1) % THEMES.length]));
 $("#themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
 
 // ------------------------------------------------------------------ navigation
 
+function resolveView(hash) {
+  const name = hash.replace(/^#/, "");
+  const view = VIEW_ALIASES[name] || name;
+  return VIEWS.includes(view) ? view : null;
+}
+
 function setView(view) {
   state.view = view;
-  for (const item of $$(".nav-item")) item.classList.toggle("active", item.dataset.view === view);
+  for (const item of $$(".nav-item")) {
+    const active = item.dataset.view === view;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current");
+  }
   for (const section of $$(".view")) section.classList.toggle("active", section.id === `view-${view}`);
-  if (view === "phones") renderDevices();
-  if (view === "forwarding") loadForwarding();
-  if (view === "activity") loadLogs();
+  if (view === "phone") { renderPhone(); loadHistory(); }
+  if (view === "routing") loadForwarding();
+  if (view === "activity") { loadLogs(); renderVolume(); }
   if (view === "settings") loadSettings();
-  if (view === "inbox") renderStats();
   window.scrollTo({ top: 0 });
-  if (location.hash !== `#${view}`) history.pushState(null, "", `#${view}`);
 }
-for (const item of $$(".nav-item")) item.addEventListener("click", () => setView(item.dataset.view));
-const VIEWS = ["inbox", "phones", "forwarding", "activity", "settings"];
+const go = (view) => { location.hash = view; };
 window.addEventListener("hashchange", () => {
-  const view = location.hash.slice(1);
-  if (VIEWS.includes(view) && view !== state.view) setView(view);
+  const view = resolveView(location.hash);
+  if (view && view !== state.view) setView(view);
 });
 
 function setLive(on, text) {
-  state.live = on;
-  for (const node of [$("#liveStatus"), $("#liveStatusMobile")]) {
-    node.classList.toggle("on", on);
-    node.querySelector("span").textContent = text;
+  const node = $("#liveStatus");
+  node.classList.toggle("on", on);
+  node.querySelector("span").textContent = text;
+}
+
+// ------------------------------------------------------------------ the phone
+
+const currentDevice = () => state.devices.find((d) => d.device_name === state.selectedDevice) || state.devices[0] || null;
+const multiPhone = () => state.devices.length > 1;
+
+function statusLabel(d) {
+  if (d.status === "offline") return "Offline";
+  if (d.status === "degraded") return d.service_enabled === false ? "Forwarding paused" : "No signal";
+  return "Healthy";
+}
+const statusPill = (d) => `<span class="status ${d.status}"><span class="dot" aria-hidden="true"></span>${statusLabel(d)}</span>`;
+
+function batteryGlyph(level) {
+  const width = Math.max(1, Math.round((Math.min(100, level) / 100) * 22));
+  return `<svg class="battery-glyph" viewBox="0 0 30 15" aria-hidden="true"><rect class="case" x="0.7" y="0.7" width="25.6" height="13.6" rx="3"/><rect class="cap" x="27.3" y="4.5" width="2.2" height="6" rx="1"/><rect class="level ${level <= 15 ? "low" : ""}" x="2.6" y="2.6" width="${width}" height="9.8" rx="1.6"/></svg>`;
+}
+
+function phoneSwitcher(id) {
+  if (!multiPhone()) return "";
+  const current = currentDevice()?.device_name;
+  return `<label class="phone-switch"><span class="sr-only">Show phone</span><select class="select js-phone-select" id="${id}">${
+    state.devices.map((d) => `<option value="${escapeHtml(d.device_name)}" ${d.device_name === current ? "selected" : ""}>${escapeHtml(d.device_name)}</option>`).join("")
+  }</select></label>`;
+}
+
+document.addEventListener("change", (event) => {
+  if (!event.target.classList?.contains("js-phone-select")) return;
+  state.selectedDevice = event.target.value;
+  storage("smsRelayPhone", state.selectedDevice);
+  renderPhoneStrip();
+  loadStripHistory();
+  if (state.view === "phone") { renderPhone(); loadHistory(); }
+});
+
+async function loadDevices() {
+  try {
+    state.devices = await api("/devices");
+    state.devicesLoaded = true;
+    renderDeviceOptions();
+    renderPhoneStrip();
+    if (state.view === "phone") { renderPhone(); loadHistory(); }
+    if (state.view === "routing" && state.channels.length) renderRoutingFlow();
+  } catch (error) { toastError(error); }
+}
+
+async function loadStripHistory() {
+  const d = currentDevice();
+  if (!d) return;
+  try {
+    state.stripHistory = await api(`/device-history?device=${encodeURIComponent(d.device_name)}&hours=24`);
+    renderPhoneStrip();
+  } catch (error) { toastError(error); }
+}
+const loadStripHistorySoon = debounce(loadStripHistory, 800);
+
+function renderPhoneStrip() {
+  const strip = $("#phoneStrip");
+  const d = currentDevice();
+  if (!state.devicesLoaded) return;
+  if (!d) {
+    strip.innerHTML = `
+      <div class="strip-empty">
+        <h2>No phone connected yet</h2>
+        <p>In the companion app, enter <b>${escapeHtml(webhookUrl())}</b> and your token, then tap <b>Test Heartbeat</b>. Your phone will show up here.</p>
+      </div>`;
+    return;
+  }
+  const network = d.network_connection_mode === "Wi-Fi" ? "wifi" : "signal";
+  strip.innerHTML = `
+    <div>
+      <div class="strip-name"><h2>${escapeHtml(d.device_name)}</h2>${statusPill(d)}${phoneSwitcher("stripPhoneSelect")}</div>
+      <div class="strip-facts">
+        <span class="strip-fact">${batteryGlyph(d.battery_level)}<strong>${d.battery_level}%</strong>${d.is_charging ? "charging" : "on battery"}</span>
+        <span class="strip-fact${d.signal_status === "Connected" ? "" : " warn"}">${icon(network)}<strong>${escapeHtml(d.network_connection_mode)}</strong>${d.signal_status === "Connected" ? "" : "no signal"}</span>
+        <span class="strip-fact${d.service_enabled ? "" : " warn"}"><strong>${d.service_enabled ? "Forwarding on" : "Forwarding paused"}</strong></span>
+        <span class="strip-fact${d.status === "offline" ? " warn" : ""}">Checked in <strong>${timeTag(d.last_seen)}</strong></span>
+      </div>
+    </div>
+    <div class="strip-spark"><div class="chart" id="stripSpark"></div><span>Battery over the last 24 hours</span></div>`;
+  sparkline($("#stripSpark"), state.stripHistory.map((r) => ({ t: r.ts * 1000, v: r.battery_level })), { label: "Battery over the last 24 hours" });
+}
+
+function renderPhone() {
+  const view = $("#phoneView");
+  const history = $("#phoneHistory");
+  $("#view-phone").appendChild(history); // keep the chart node alive across re-renders
+  const d = currentDevice();
+  if (!d) {
+    history.hidden = true;
+    view.innerHTML = `
+      <header class="view-head"><h1>Phone</h1></header>
+      <div class="empty"><strong>No phone connected yet</strong>In the companion app, enter <b>${escapeHtml(webhookUrl())}</b> and your token, then tap <b>Test Heartbeat</b>.</div>`;
+    return;
+  }
+  const fact = (label, value, warn = false) => `<dt>${label}</dt><dd${warn ? ' class="warn"' : ""}>${value}</dd>`;
+  const level = Math.max(0, Math.min(100, d.battery_level));
+  view.innerHTML = `
+    <div class="phone-head">
+      <div>
+        <h1>${escapeHtml(d.device_name)}</h1>
+        <div class="sub">${statusPill(d)}<span>${escapeHtml(d.android_version)}</span><span>Checked in ${timeTag(d.last_seen)}</span></div>
+      </div>
+      ${phoneSwitcher("phonePageSelect")}
+    </div>
+    <div class="phone-body">
+      <div>
+        <div class="battery-big">${d.battery_level}<small>%</small></div>
+        <svg class="battery-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="10" rx="5"/><rect class="fill ${level <= 15 ? "low" : ""}" width="${level}" height="10" rx="5"/></svg>
+        <p class="battery-line">${d.is_charging ? `Charging from ${escapeHtml(d.charge_type)}` : "On battery"}, ${d.battery_temp_c}°C</p>
+        <dl class="facts">
+          ${fact("Forwarding", d.service_enabled ? "On" : "Paused in the app", !d.service_enabled)}
+          ${fact("Network", escapeHtml(d.network_connection_mode))}
+          ${fact("Signal", d.signal_status === "Connected" ? "Connected" : "No signal", d.signal_status !== "Connected")}
+          ${fact("SMS received by the app", d.total_received)}
+          ${fact("Forwarded to the relay", d.total_forwarded)}
+          ${fact("Failed to forward", d.total_failed, d.total_failed > 0)}
+          ${fact("Time to reach the relay", `${d.latency_ms} ms`)}
+          ${fact("Running for", duration(d.uptime_hours))}
+          ${fact("Free storage", `${d.free_storage_gb} GB`)}
+          ${fact("IP address", escapeHtml(d.client_ip || "Unknown"))}
+          ${fact("First seen", escapeHtml(dayFmt.format(new Date(d.first_seen * 1000))))}
+        </dl>
+        <div class="phone-actions"><button class="btn sm danger" id="removeDevice" type="button">${icon("trash")}Remove this phone</button></div>
+      </div>
+      <div class="history-slot"></div>
+    </div>`;
+  $(".history-slot", view).appendChild(history);
+  history.hidden = false;
+}
+
+$("#phoneView").addEventListener("click", async (event) => {
+  if (!event.target.closest("#removeDevice")) return;
+  const d = currentDevice();
+  if (!d || !(await confirmDialog(`Remove ${d.device_name}?`, "Its status and history are deleted. Messages stay in your inbox. It comes back on its next check-in.", "Remove phone"))) return;
+  try {
+    await api(`/devices?device=${encodeURIComponent(d.device_name)}`, { method: "DELETE" });
+    state.selectedDevice = null;
+    await loadDevices();
+    loadStats();
+  } catch (error) { toastError(error); }
+});
+
+$("#rangeChips").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-hours]");
+  if (!button) return;
+  state.historyHours = Number(button.dataset.hours);
+  for (const b of $$("#rangeChips button")) b.classList.toggle("active", b === button);
+  loadHistory();
+});
+
+async function loadHistory() {
+  const d = currentDevice();
+  if (!d || state.view !== "phone") return;
+  try {
+    const rows = await api(`/device-history?device=${encodeURIComponent(d.device_name)}&hours=${state.historyHours}`);
+    const short = state.historyHours <= 24;
+    const timeFormat = (t, full) => (full ? fullFmt.format(new Date(t)) : short ? timeFmt.format(new Date(t)) : dayFmt.format(new Date(t)));
+    lineChart($("#batteryChart"), rows.map((r) => ({ t: r.ts * 1000, v: r.battery_level })), { yMax: 100, unit: "%", timeFormat, escape: escapeHtml, empty: "No check-ins in this period" });
+    lineChart($("#latencyChart"), rows.map((r) => ({ t: r.ts * 1000, v: r.latency_ms })), { unit: " ms", timeFormat, escape: escapeHtml, empty: "No check-ins in this period" });
+  } catch (error) { toastError(error); }
+}
+const loadHistorySoon = debounce(loadHistory, 800);
+
+function renderDeviceOptions() {
+  const names = state.devices.map((d) => d.device_name);
+  for (const select of [$("#deviceFilter"), $("#previewDevice")]) {
+    const current = select.value;
+    const first = select.options[0].outerHTML;
+    select.innerHTML = first + names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+    select.value = names.includes(current) ? current : "";
+  }
+  // With one phone, filtering by phone is noise
+  $("#deviceFilter").hidden = !multiPhone();
+  $("#previewDeviceField").hidden = !multiPhone();
+}
+
+// ------------------------------------------------------------------ latest code (the hero)
+
+function freshCode() {
+  const m = state.latestCode;
+  if (!m || state.dismissedCodes.has(m.id)) return null;
+  return Date.now() / 1000 - m.received_ts < CODE_TTL_SECONDS ? m : null;
+}
+
+async function loadLatestCode() {
+  try {
+    const recent = await api(`/messages?limit=20`);
+    state.latestCode = recent.find((m) => m.otp_code) || null;
+    renderCodeHero();
+  } catch (error) { toastError(error); }
+}
+
+function codeGroups(code) {
+  if (code.length === 6) return [code.slice(0, 3), code.slice(3)];
+  if (code.length === 8) return [code.slice(0, 4), code.slice(4)];
+  return [code];
+}
+
+function ringState(m) {
+  const left = Math.max(0, CODE_TTL_SECONDS - (Date.now() / 1000 - m.received_ts));
+  const circumference = 2 * Math.PI * 24;
+  const minutes = Math.ceil(left / 60);
+  return {
+    circumference,
+    offset: circumference * (1 - left / CODE_TTL_SECONDS),
+    label: minutes <= 1 ? "<1<br>min" : `${minutes}<br>min`,
+    late: left < 120,
+    spoken: minutes <= 1 ? "Less than a minute left" : `About ${minutes} minutes left`,
+  };
+}
+
+function renderCodeHero({ arrived = false } = {}) {
+  const hero = $("#codeHero");
+  const m = freshCode();
+  hero.hidden = !m;
+  if (!m) { hero.innerHTML = ""; return; }
+  const ring = ringState(m);
+  const origin = [multiPhone() && m.device_name ? escapeHtml(m.device_name) : "", timeTag(m.received_ts)].filter(Boolean).join(", ");
+  hero.innerHTML = `
+    <div class="code-card">
+      <div>
+        <div class="code-label">Latest code</div>
+        <button class="code-digits" type="button" data-hero-copy aria-label="Copy code ${escapeHtml(m.otp_code)}">${codeGroups(m.otp_code).map((g) => `<span>${escapeHtml(g)}</span>`).join("")}</button>
+      </div>
+      <div class="code-meta">
+        <strong>${escapeHtml(m.sender)}</strong>
+        <span>${origin}</span>
+        <span class="code-body">${escapeHtml(m.message)}</span>
+      </div>
+      <div class="code-side">
+        <div class="ring${ring.late ? " late" : ""}" role="img" aria-label="${ring.spoken}" title="Most codes expire within 10 minutes">
+          <svg viewBox="0 0 58 58" aria-hidden="true"><circle class="track" cx="29" cy="29" r="24"/><circle class="left" cx="29" cy="29" r="24" stroke-dasharray="${ring.circumference.toFixed(2)}" stroke-dashoffset="${ring.offset.toFixed(2)}"/></svg>
+          <span aria-hidden="true">${ring.label}</span>
+        </div>
+        <button class="btn primary" type="button" data-hero-copy>${icon("copy")}Copy code</button>
+      </div>
+    </div>
+    <button class="icon-btn code-close" type="button" data-hero-dismiss aria-label="Hide this code">${icon("x")}</button>`;
+  if (arrived) {
+    hero.classList.remove("arrived");
+    void hero.offsetWidth; // restart the arrival animation
+    hero.classList.add("arrived");
   }
 }
 
-// ------------------------------------------------------------------ overview stats
+// Tick the ring without re-rendering (keeps keyboard focus on the buttons)
+function tickCodeHero() {
+  const m = freshCode();
+  if (!m) { if (!$("#codeHero").hidden) renderCodeHero(); return; }
+  const ring = ringState(m);
+  const node = $("#codeHero .ring");
+  if (!node) return;
+  node.classList.toggle("late", ring.late);
+  node.setAttribute("aria-label", ring.spoken);
+  $("circle.left", node).setAttribute("stroke-dashoffset", ring.offset.toFixed(2));
+  $("span", node).innerHTML = ring.label;
+}
+
+$("#codeHero").addEventListener("click", async (event) => {
+  const m = freshCode();
+  if (!m) return;
+  if (event.target.closest("[data-hero-dismiss]")) {
+    state.dismissedCodes.add(m.id);
+    renderCodeHero();
+    return;
+  }
+  if (!event.target.closest("[data-hero-copy]")) return;
+  if (!(await copyText(m.otp_code, "Code copied"))) return;
+  const stamp = document.createElement("span");
+  stamp.className = "copied-stamp";
+  stamp.textContent = "Copied";
+  $("#codeHero").appendChild(stamp);
+  setTimeout(() => stamp.remove(), 1600);
+  if (!m.is_read) {
+    try {
+      await api("/messages/bulk", { method: "POST", body: { action: "read", ids: [m.id] } });
+      m.is_read = true;
+      const inThread = state.messages.find((x) => x.id === m.id);
+      if (inThread) { inThread.is_read = true; renderThread(); }
+      refreshCounts();
+    } catch (error) { toastError(error); }
+  }
+});
+
+// ------------------------------------------------------------------ stats & activity volume
 
 async function loadStats() {
   try {
@@ -269,22 +580,23 @@ async function loadStats() {
 function renderStats() {
   const s = state.stats;
   if (!s) return;
-  $("#statToday").textContent = s.today;
-  $("#statUnread").textContent = s.unread;
-  $("#statTotal").textContent = `of ${s.total.toLocaleString()} total`;
-  const d = s.devices;
-  $("#statPhones").textContent = d.total ? `${d.healthy + d.degraded}/${d.total}` : "0";
-  $("#statPhonesSub").textContent = !d.total ? "no phones yet" : d.offline ? `${d.offline} offline` : d.degraded ? `${d.degraded} need attention` : "all healthy";
-  $("#statFailed").textContent = s.failed_deliveries_today;
   $("#navUnread").textContent = s.unread ? (s.unread > 99 ? "99+" : s.unread) : "";
-  $("#navOffline").textContent = d.offline || "";
-  if (state.view === "inbox") {
-    const days = s.per_day.map((p) => {
-      const date = new Date(`${p.day}T12:00:00`);
-      return { label: dayFmt.format(date), short: dayFmt.format(date), value: p.count };
-    });
-    barChart($("#perDayChart"), days, { height: 92, escape: escapeHtml });
-  }
+  $("#navOffline").textContent = s.devices.offline || "";
+  if (state.view === "activity") renderVolume();
+}
+
+function renderVolume() {
+  const s = state.stats;
+  if (!s) return;
+  const total14 = s.per_day.reduce((sum, d) => sum + d.count, 0);
+  const parts = [`${s.today} today`, `${s.unread} unread`];
+  if (s.failed_deliveries_today) parts.push(`${s.failed_deliveries_today} failed ${s.failed_deliveries_today === 1 ? "delivery" : "deliveries"} today`);
+  $("#volumeSummary").textContent = `${total14.toLocaleString()} messages in the last 14 days: ${listJoin(parts)}.`;
+  const days = s.per_day.map((p) => {
+    const date = new Date(`${p.day}T12:00:00`);
+    return { label: dayFmt.format(date), value: p.count };
+  });
+  barChart($("#perDayChart"), days, { height: 110, escape: escapeHtml });
 }
 
 // ------------------------------------------------------------------ inbox
@@ -316,23 +628,23 @@ function renderConversations() {
   const totalUnread = state.conversations.reduce((sum, c) => sum + c.unread, 0);
   const totalCount = state.conversations.reduce((sum, c) => sum + c.count, 0);
   const allItem = `
-    <button class="conv ${state.selectedSender === null ? "active" : ""}" data-sender="">
-      <span class="avatar all">${icon("inbox", "i")}</span>
-      <span class="conv-main"><span class="conv-name">All messages</span><span class="conv-snippet">${totalCount} message${totalCount === 1 ? "" : "s"}${state.device ? ` on ${escapeHtml(state.device)}` : ""}</span></span>
-      <span class="conv-side"><span class="badge">${totalUnread || ""}</span></span>
+    <button class="conv all ${totalUnread ? "unread" : ""} ${state.selectedSender === null ? "active" : ""}" data-sender="">
+      <span class="conv-name">All messages</span>
+      <span class="conv-time">${totalUnread ? `${totalUnread} unread` : ""}</span>
+      <span class="conv-snippet">${totalCount.toLocaleString()} ${totalCount === 1 ? "message" : "messages"}${state.device ? ` from ${escapeHtml(state.device)}` : ""}</span>
     </button>`;
   const items = convs.map((c) => {
-    const initial = (c.sender.replace(/[^\p{L}\p{N}]/gu, "")[0] || "#").toUpperCase();
-    const snippet = c.last_otp ? `Code ${c.last_otp}` : c.last_message;
+    const snippet = c.last_otp ? `Code <span class="code-inline">${escapeHtml(c.last_otp)}</span>` : escapeHtml(c.last_message);
     return `
       <button class="conv ${c.unread ? "unread" : ""} ${state.selectedSender === c.sender ? "active" : ""}" data-sender="${escapeHtml(c.sender)}">
-        <span class="avatar">${escapeHtml(initial)}</span>
-        <span class="conv-main"><span class="conv-name">${escapeHtml(c.sender)}</span><span class="conv-snippet">${escapeHtml(snippet)}</span></span>
-        <span class="conv-side"><span class="conv-time">${timeTag(c.last_received_ts)}</span><span class="badge">${c.unread || ""}</span></span>
+        <span class="conv-name">${escapeHtml(c.sender)}${c.unread ? `<span class="sr-only">, ${c.unread} unread</span>` : ""}</span>
+        <span class="conv-time">${timeTag(c.last_received_ts)}</span>
+        <span class="conv-snippet">${snippet}</span>
       </button>`;
   }).join("");
+  const filtered = state.q || state.device || state.unreadOnly;
   const empty = !convs.length
-    ? `<div class="empty">${icon("inbox", "i")}<strong>${state.q || state.device || state.unreadOnly ? "No matches" : "No messages yet"}</strong>${state.q || state.device || state.unreadOnly ? "Try a different filter." : "SMS forwarded by your phones will appear here."}</div>`
+    ? `<div class="empty"><strong>${filtered ? "No matches" : "Nothing here yet"}</strong>${filtered ? "Try a different search or filter." : "SMS from your phone will land here the moment they arrive."}</div>`
     : "";
   list.innerHTML = allItem + items + empty;
 }
@@ -359,35 +671,40 @@ async function loadMessages({ append = false } = {}) {
   } catch (error) { toastError(error); }
 }
 
-function deliveryTags(deliveries) {
-  // Show the latest attempt per channel
+function deliveryTrail(deliveries) {
+  // Latest attempt per channel
   const latest = new Map();
   for (const d of deliveries || []) latest.set(d.channel, d);
-  return [...latest.values()].map((d) => d.status === "sent"
-    ? `<span class="tag sent" title="Delivered ${escapeHtml(d.created_at)}">${icon("check")}${escapeHtml(d.channel)}</span>`
-    : `<span class="tag failed" title="${escapeHtml(d.error || "Failed")}">${icon("x")}${escapeHtml(d.channel)}</span>`).join("");
+  const sent = [...latest.values()].filter((d) => d.status === "sent").map((d) => escapeHtml(d.channel));
+  const failed = [...latest.values()].filter((d) => d.status !== "sent");
+  return [
+    sent.length ? `<span class="sent">${icon("check")}Sent to ${listJoin(sent)}</span>` : "",
+    ...failed.map((d) => `<span class="failed" title="${escapeHtml(d.error || "Delivery failed")}">${icon("x")}Couldn't reach ${escapeHtml(d.channel)}</span>`),
+  ].join("");
 }
 
 function messageHtml(m) {
   const showSender = state.selectedSender === null;
+  const date = new Date(m.received_ts * 1000);
   return `
-    <article class="msg" data-id="${m.id}">
-      <div class="msg-top">
-        ${m.is_read ? "" : '<span class="unread-dot" title="Unread"></span>'}
-        ${showSender ? `<button class="msg-sender" data-open-sender="${escapeHtml(m.sender)}" type="button">${escapeHtml(m.sender)}</button>` : ""}
-        <span class="msg-time">${timeTag(m.received_ts)}</span>
+    <article class="letter${m.is_read ? "" : " unread"}" data-id="${m.id}">
+      <div class="postmark" aria-hidden="true">${escapeHtml(dayFmt.format(date))}<b>${escapeHtml(clockFmt.format(date))}</b></div>
+      <div>
+        <div class="letter-top">
+          ${showSender ? `<button class="letter-from" data-open-sender="${escapeHtml(m.sender)}" type="button">${escapeHtml(m.sender)}</button>` : ""}
+          <span class="letter-time">${m.is_read ? "" : '<span class="sr-only">Unread, </span>'}${timeTag(m.received_ts)}</span>
+        </div>
+        ${m.otp_code ? `<button class="otp" type="button" data-copy="${escapeHtml(m.otp_code)}" aria-label="Copy code ${escapeHtml(m.otp_code)}"><span class="digits">${escapeHtml(m.otp_code)}</span><span class="hint">${icon("copy")}Copy</span></button>` : ""}
+        <div class="letter-body">${escapeHtml(m.message)}</div>
+        <div class="letter-trail">
+          ${deliveryTrail(m.deliveries)}
+          ${multiPhone() && m.device_name ? `<span>${icon("phone")}${escapeHtml(m.device_name)}</span>` : ""}
+        </div>
       </div>
-      ${m.otp_code ? `<button class="otp" type="button" data-copy="${escapeHtml(m.otp_code)}" title="Copy code"><span class="code">${escapeHtml(m.otp_code)}</span><span class="hint">${icon("copy")}Copy</span></button>` : ""}
-      <div class="msg-body">${escapeHtml(m.message)}</div>
-      <div class="msg-meta">
-        ${m.device_name ? `<span class="tag">${icon("phone")}${escapeHtml(m.device_name)}</span>` : ""}
-        ${deliveryTags(m.deliveries)}
-        ${m.client_ip ? `<span class="faint mono" title="Received from IP">${escapeHtml(m.client_ip)}</span>` : ""}
-      </div>
-      <div class="msg-actions">
+      <div class="letter-actions">
         <button class="icon-btn" data-action="${m.is_read ? "unread" : "read"}" type="button" title="Mark as ${m.is_read ? "unread" : "read"}" aria-label="Mark as ${m.is_read ? "unread" : "read"}">${icon(m.is_read ? "mail" : "envelope-open", "i")}</button>
-        <button class="icon-btn" data-action="resend" type="button" title="Forward again" aria-label="Forward again">${icon("resend", "i")}</button>
-        <button class="icon-btn" data-action="copy" type="button" title="Copy message" aria-label="Copy message">${icon("copy", "i")}</button>
+        <button class="icon-btn" data-action="resend" type="button" title="Send again" aria-label="Send again">${icon("resend", "i")}</button>
+        <button class="icon-btn" data-action="copy" type="button" title="Copy text" aria-label="Copy text">${icon("copy", "i")}</button>
         <button class="icon-btn danger" data-action="delete" type="button" title="Delete" aria-label="Delete message">${icon("trash", "i")}</button>
       </div>
     </article>`;
@@ -396,20 +713,19 @@ function messageHtml(m) {
 function renderThread() {
   const conv = state.conversations.find((c) => c.sender === state.selectedSender);
   $("#threadTitle").textContent = state.selectedSender ?? "All messages";
-  const filters = [state.device && `on ${state.device}`, state.q && `matching “${state.q}”`, state.unreadOnly && "unread only"].filter(Boolean).join(" · ");
-  $("#threadSub").textContent = conv
-    ? `${conv.count} message${conv.count === 1 ? "" : "s"}${conv.last_device ? ` · last via ${conv.last_device}` : ""}${filters ? ` · ${filters}` : ""}`
-    : filters;
+  const filters = [state.device && `from ${state.device}`, state.q && `matching “${state.q}”`, state.unreadOnly && "unread only"].filter(Boolean);
+  const count = conv ? `${conv.count} ${conv.count === 1 ? "message" : "messages"}` : "";
+  $("#threadSub").textContent = [count, ...filters].filter(Boolean).join(", ");
   $("#deleteConversation").hidden = state.selectedSender === null;
   $("#exportCsv").href = `${API}/messages/export.csv?${messageQuery()}`;
 
   const thread = $("#thread");
   if (!state.messages.length) {
-    thread.innerHTML = `<div class="empty">${icon("inbox", "i")}<strong>Nothing here</strong>${state.unreadOnly ? "No unread messages." : "No messages match these filters."}</div>`;
+    thread.innerHTML = `<div class="empty"><strong>Nothing to show</strong>${state.unreadOnly ? "You've read everything." : "No messages match these filters."}</div>`;
     return;
   }
   thread.innerHTML = state.messages.map(messageHtml).join("") +
-    (state.hasMore ? '<div class="load-more"><button class="btn" id="loadMore" type="button">Load older messages</button></div>' : "");
+    (state.hasMore ? '<div class="load-more"><button class="btn" id="loadMore" type="button">Show older messages</button></div>' : "");
 }
 
 $("#thread").addEventListener("click", async (event) => {
@@ -424,16 +740,16 @@ $("#thread").addEventListener("click", async (event) => {
   if (event.target.closest("#loadMore")) return loadMessages({ append: true });
   const button = event.target.closest("[data-action]");
   if (!button) return;
-  const id = Number(button.closest(".msg").dataset.id);
+  const id = Number(button.closest(".letter").dataset.id);
   const message = state.messages.find((m) => m.id === id);
   const action = button.dataset.action;
   try {
     if (action === "copy") return copyText(message.message, "Message copied");
     if (action === "resend") {
       await api(`/messages/${id}/resend`, { method: "POST" });
-      return toast("Forwarding again to its destinations", { timeout: 3000 });
+      return toast("Sending again to its channels", { timeout: 3000 });
     }
-    if (action === "delete" && !(await confirmDialog("Delete message?", "This permanently removes the message from the archive."))) return;
+    if (action === "delete" && !(await confirmDialog("Delete this message?", "It will be permanently removed from your inbox."))) return;
     await api("/messages/bulk", { method: "POST", body: { action, ids: [id] } });
     if (action === "delete") state.messages = state.messages.filter((m) => m.id !== id);
     else message.is_read = action === "read";
@@ -466,13 +782,13 @@ $("#markAllRead").addEventListener("click", async () => {
     for (const m of state.messages) m.is_read = true;
     renderThread();
     refreshCounts();
-    toast(`Marked ${result.updated} message${result.updated === 1 ? "" : "s"} as read`, { timeout: 2500 });
+    toast(`Marked ${result.updated} ${result.updated === 1 ? "message" : "messages"} as read`, { timeout: 2500 });
   } catch (error) { toastError(error); }
 });
 
 $("#deleteConversation").addEventListener("click", async () => {
   const sender = state.selectedSender;
-  if (!sender || !(await confirmDialog(`Delete conversation with ${sender}?`, "Every message from this sender will be permanently removed."))) return;
+  if (!sender || !(await confirmDialog(`Delete every message from ${sender}?`, "They will be permanently removed from your inbox."))) return;
   try {
     await api("/messages/bulk", { method: "POST", body: { action: "delete", sender } });
     state.selectedSender = null;
@@ -487,121 +803,7 @@ $("#searchInput").addEventListener("input", (e) => { state.q = e.target.value.tr
 $("#deviceFilter").addEventListener("change", (e) => { state.device = e.target.value; loadConversations(); loadMessages(); });
 $("#unreadOnly").addEventListener("change", (e) => { state.unreadOnly = e.target.checked; renderConversations(); loadMessages(); });
 
-function renderDeviceOptions() {
-  const names = state.devices.map((d) => d.device_name);
-  for (const select of [$("#deviceFilter"), $("#previewDevice")]) {
-    const current = select.value;
-    const first = select.options[0].outerHTML;
-    select.innerHTML = first + names.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
-    select.value = names.includes(current) ? current : "";
-  }
-}
-
-// ------------------------------------------------------------------ phones
-
-async function loadDevices() {
-  try {
-    state.devices = await api("/devices");
-    renderDeviceOptions();
-    renderDevices();
-  } catch (error) { toastError(error); }
-}
-
-const STATUS_LABEL = { healthy: "Healthy", degraded: "Needs attention", offline: "Offline" };
-const statusPill = (status) => `<span class="status ${status}"><span class="dot"></span>${STATUS_LABEL[status] || status}</span>`;
-
-function batteryBar(level) {
-  const width = Math.max(0, Math.min(100, level));
-  return `<svg class="battery-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8" rx="4"/><rect class="fill ${level <= 15 ? "low" : ""}" width="${width}" height="8" rx="4"/></svg>`;
-}
-
-function deviceCard(d) {
-  const charging = d.is_charging ? `Charging · ${escapeHtml(d.charge_type)}` : "On battery";
-  const fact = (label, value) => `<div class="fact"><span>${label}</span><strong title="${escapeHtml(value)}">${escapeHtml(value)}</strong></div>`;
-  return `
-    <button class="card device ${state.selectedDevice === d.device_name ? "selected" : ""}" data-device="${escapeHtml(d.device_name)}" type="button">
-      <div class="device-head">
-        <div><div class="device-name">${escapeHtml(d.device_name)}</div><div class="device-os">${escapeHtml(d.android_version)}</div></div>
-        ${statusPill(d.status)}
-      </div>
-      <div class="battery">
-        <div class="battery-value">${d.battery_level}%</div>
-        <div class="battery-meta">${d.is_charging ? icon("bolt") : ""} ${charging} · ${d.battery_temp_c}°C${batteryBar(d.battery_level)}</div>
-      </div>
-      <div class="facts">
-        ${fact("Last heartbeat", relTime(d.last_seen))}
-        ${fact("Forwarding", d.service_enabled ? "Active" : "Paused")}
-        ${fact("Network", d.signal_status === "Connected" ? d.network_connection_mode : `${d.network_connection_mode} · ${d.signal_status}`)}
-        ${fact("Forwarded", `${d.total_forwarded} of ${d.total_received}`)}
-        ${fact("Failed sends", String(d.total_failed))}
-        ${fact("Latency", `${d.latency_ms} ms`)}
-        ${fact("Uptime", duration(d.uptime_hours))}
-        ${fact("Free storage", `${d.free_storage_gb} GB`)}
-        ${fact("IP address", d.client_ip || "–")}
-      </div>
-    </button>`;
-}
-
-function renderDevices() {
-  const grid = $("#deviceGrid");
-  const offline = state.devices.filter((d) => d.status === "offline").length;
-  $("#phonesSub").textContent = state.devices.length
-    ? `${state.devices.length} phone${state.devices.length === 1 ? "" : "s"}${offline ? ` · ${offline} offline` : ""}. Click a phone for battery and latency history.`
-    : "Live health of every phone running the companion app.";
-  if (!state.devices.length) {
-    grid.innerHTML = `<div class="card empty">${icon("phone", "i")}<strong>No phones yet</strong>Phones appear after their first heartbeat. In the companion app, tap <b>Test Heartbeat</b>.</div>`;
-    $("#deviceDetail").hidden = true;
-    return;
-  }
-  grid.innerHTML = state.devices.map(deviceCard).join("");
-  if (state.selectedDevice && !state.devices.some((d) => d.device_name === state.selectedDevice)) state.selectedDevice = null;
-  $("#deviceDetail").hidden = !state.selectedDevice;
-}
-
-$("#deviceGrid").addEventListener("click", (event) => {
-  const card = event.target.closest("[data-device]");
-  if (!card) return;
-  state.selectedDevice = state.selectedDevice === card.dataset.device ? null : card.dataset.device;
-  renderDevices();
-  if (state.selectedDevice) {
-    loadHistory();
-    $("#deviceDetail").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }
-});
-
-$("#rangeChips").addEventListener("click", (event) => {
-  const chip = event.target.closest("[data-hours]");
-  if (!chip) return;
-  state.historyHours = Number(chip.dataset.hours);
-  for (const c of $$("#rangeChips .chip")) c.classList.toggle("active", c === chip);
-  loadHistory();
-});
-
-async function loadHistory() {
-  const name = state.selectedDevice;
-  if (!name) return;
-  $("#detailTitle").textContent = `${name} · history`;
-  try {
-    const rows = await api(`/device-history?device=${encodeURIComponent(name)}&hours=${state.historyHours}`);
-    const short = state.historyHours <= 24;
-    const timeFormat = (t, full) => (full ? fullFmt.format(new Date(t)) : short ? timeFmt.format(new Date(t)) : dayFmt.format(new Date(t)));
-    lineChart($("#batteryChart"), rows.map((r) => ({ t: r.ts * 1000, v: r.battery_level })), { yMax: 100, unit: "%", timeFormat, escape: escapeHtml });
-    lineChart($("#latencyChart"), rows.map((r) => ({ t: r.ts * 1000, v: r.latency_ms })), { unit: " ms", timeFormat, escape: escapeHtml });
-  } catch (error) { toastError(error); }
-}
-
-$("#removeDevice").addEventListener("click", async () => {
-  const name = state.selectedDevice;
-  if (!name || !(await confirmDialog(`Remove ${name}?`, "Its status and heartbeat history are deleted. Messages are kept. It reappears on its next heartbeat."))) return;
-  try {
-    await api(`/devices?device=${encodeURIComponent(name)}`, { method: "DELETE" });
-    state.selectedDevice = null;
-    loadDevices();
-    loadStats();
-  } catch (error) { toastError(error); }
-});
-
-// ------------------------------------------------------------------ forwarding
+// ------------------------------------------------------------------ routing
 
 const CHANNEL_GLYPH = { email: "@", telegram: "TG", discord: "DC", slack: "SL", ntfy: "nt", pushover: "PO", webhook: "{ }" };
 
@@ -615,48 +817,135 @@ async function loadForwarding() {
     state.channelTypes = types;
     state.channels = channels;
     state.rules = rules;
-    renderChannels();
-    renderRules();
+    renderRoutingFlow();
   } catch (error) { toastError(error); }
 }
 
 const channelName = (id) => state.channels.find((c) => String(c.id) === String(id))?.name ?? `#${id}`;
+const channelActive = (c) => c.enabled;
 
-function renderChannels() {
-  $("#channelGrid").innerHTML = state.channels.map((c) => {
-    const type = state.channelTypes[c.type]?.label || c.type;
-    const badges = [
-      c.builtin ? (c.enabled ? '<span class="tag">Default</span>' : '<span class="tag">Not configured</span>') : "",
-      !c.builtin && c.is_default ? '<span class="tag">Default</span>' : "",
-      !c.builtin && c.alerts ? `<span class="tag">${icon("bell")}Alerts</span>` : "",
-      c.builtin && c.alerts && c.enabled ? `<span class="tag">${icon("bell")}Alerts</span>` : "",
-      !c.builtin && !c.enabled ? '<span class="tag">Disabled</span>' : "",
-    ].join("");
-    const subtitle = c.builtin ? (c.config.to || "Set recipients in Settings") : type;
-    const actions = c.builtin
-      ? `<button class="btn sm" data-test-builtin type="button" ${c.enabled ? "" : "disabled"}>Send test</button><button class="btn sm" data-goto-settings type="button">Configure in Settings</button>`
-      : `<button class="btn sm" data-test="${c.id}" type="button">Send test</button><button class="btn sm" data-edit="${c.id}" type="button">${icon("edit")}Edit</button><button class="icon-btn danger" data-delete="${c.id}" type="button" aria-label="Delete channel">${icon("trash", "i")}</button>`;
-    return `
-      <div class="card channel ${c.enabled ? "" : "disabled"}">
-        <div class="channel-head">
-          <span class="channel-icon">${escapeHtml(CHANNEL_GLYPH[c.type] || "?")}</span>
-          <div class="channel-title"><strong>${escapeHtml(c.name)}</strong><span>${escapeHtml(subtitle)}</span></div>
-        </div>
-        <div class="msg-meta">${badges}</div>
-        <div class="channel-actions">${actions}</div>
-      </div>`;
-  }).join("");
+function describeRule(r) {
+  const conds = [];
+  if (r.match_sender) conds.push(`the sender contains <b>${escapeHtml(r.match_sender)}</b>`);
+  if (r.match_body) conds.push(`the text contains <b>${escapeHtml(r.match_body)}</b>`);
+  if (r.match_device && multiPhone()) conds.push(`it came from <b>${escapeHtml(r.match_device)}</b>`);
+  if (r.otp_only) conds.push("it has a <b>code</b>");
+  const when = conds.length ? `When ${listJoin(conds)}` : "Every SMS";
+  const then = r.action === "drop"
+    ? "keep it in the inbox only"
+    : `send to ${listJoin(r.channel_ids.map((id) => `<b>${escapeHtml(channelName(id))}</b>`))}`;
+  return `${when}, ${then}.`;
 }
 
-$("#channelGrid").addEventListener("click", async (event) => {
+function renderRoutingFlow() {
+  const phones = state.devices.length ? state.devices : [{ device_name: "Your phone", status: "offline", placeholder: true }];
+  $("#flowSource").innerHTML = `<h2>Phone</h2>${phones.map((d) => `
+    <div class="node source-node" data-node="src">
+      <strong>${escapeHtml(d.device_name)}</strong>
+      <span>${d.placeholder ? "Not connected yet" : statusLabel(d)}</span>
+    </div>`).join("")}`;
+
+  $("#ruleList").innerHTML = state.rules.map((r, i) => `
+    <li class="node rule-node${r.enabled ? "" : " off"}" data-node="rule-${r.id}" data-id="${r.id}">
+      <span class="rule-num" aria-hidden="true">${i + 1}</span>
+      <div>
+        <div class="rule-name"><span class="sr-only">Rule ${i + 1}: </span>${escapeHtml(r.name)}${r.enabled ? "" : ' <span class="faint">(off)</span>'}</div>
+        <div class="rule-desc">${describeRule(r)}</div>
+      </div>
+      <div class="rule-tools">
+        <button class="icon-btn" data-move="-1" type="button" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("up")}</button>
+        <button class="icon-btn" data-move="1" type="button" aria-label="Move down" ${i === state.rules.length - 1 ? "disabled" : ""}>${icon("down")}</button>
+        <button class="icon-btn" data-edit-rule type="button" aria-label="Edit rule">${icon("edit")}</button>
+        <button class="icon-btn danger" data-delete-rule type="button" aria-label="Delete rule">${icon("trash")}</button>
+      </div>
+    </li>`).join("") || '<li class="faint">No rules yet. Everything goes to your default channels.</li>';
+
+  const hasDrop = state.rules.some((r) => r.action === "drop");
+  $("#channelList").innerHTML = state.channels.map((c) => {
+    const type = state.channelTypes[c.type]?.label || c.type;
+    const subtitle = c.builtin ? (c.config.to || "Add recipients in Settings") : type;
+    const tags = [
+      (c.builtin ? c.enabled : c.is_default) ? '<span class="tag-default">Default</span>' : "",
+      c.alerts && c.enabled ? "<span>Gets phone alerts</span>" : "",
+      !c.enabled ? `<span>${c.builtin ? "Not set up" : "Turned off"}</span>` : "",
+    ].join("");
+    const actions = c.builtin
+      ? `<button class="btn sm" data-test-builtin type="button" ${c.enabled ? "" : "disabled"}>Send test</button><button class="btn sm" data-goto-settings type="button">Set up in Settings</button>`
+      : `<button class="btn sm" data-test="${c.id}" type="button">Send test</button><button class="btn sm" data-edit="${c.id}" type="button">Edit</button><button class="icon-btn danger" data-delete="${c.id}" type="button" aria-label="Delete ${escapeHtml(c.name)}">${icon("trash")}</button>`;
+    return `
+      <div class="node channel-node${c.enabled ? "" : " off"}" data-node="ch-${escapeHtml(c.id)}">
+        <span class="channel-glyph" aria-hidden="true">${escapeHtml(CHANNEL_GLYPH[c.type] || "?")}</span>
+        <span class="channel-name">${escapeHtml(c.name)}</span>
+        <span class="channel-sub">${escapeHtml(subtitle)}</span>
+        <div class="channel-tags">${tags}</div>
+        <div class="channel-actions">${actions}</div>
+      </div>`;
+  }).join("") + (hasDrop ? `<div class="node sink-node" data-node="sink">${icon("archive")}Inbox only, not sent anywhere</div>` : "");
+
+  requestAnimationFrame(drawWires);
+}
+
+function anchor(node, side, box) {
+  const r = node.getBoundingClientRect();
+  return { x: (side === "right" ? r.right : r.left) - box.left, y: r.top + Math.min(r.height / 2, 26) - box.top };
+}
+
+function drawWires() {
+  const flow = $("#flow");
+  const svg = $("#flowWires");
+  if (state.view !== "routing" || getComputedStyle(svg).display === "none") return;
+  const box = flow.getBoundingClientRect();
+  svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
+  const wires = [];
+  const node = (key) => $(`[data-node="${key}"]`, flow);
+  const link = (fromKey, toKey, off) => {
+    const a = node(fromKey);
+    const b = node(toKey);
+    if (!a || !b) return;
+    const p = anchor(a, "right", box);
+    const q = anchor(b, "left", box);
+    const dx = Math.max(24, (q.x - p.x) / 2);
+    wires.push(`<path data-from="${escapeHtml(fromKey)}" data-to="${escapeHtml(toKey)}" class="${off ? "off" : ""}" d="M${p.x},${p.y} C${p.x + dx},${p.y} ${q.x - dx},${q.y} ${q.x},${q.y}"/>`);
+  };
+  const channelOn = (id) => state.channels.find((c) => String(c.id) === String(id))?.enabled;
+  for (const r of state.rules) {
+    link("src", `rule-${r.id}`, !r.enabled);
+    if (r.action === "drop") link(`rule-${r.id}`, "sink", !r.enabled);
+    else for (const id of r.channel_ids) link(`rule-${r.id}`, `ch-${id}`, !r.enabled || !channelOn(id));
+  }
+  link("src", "fallback", false);
+  for (const c of state.channels) {
+    if (c.builtin ? c.enabled : c.enabled && c.is_default) link("fallback", `ch-${c.id}`, false);
+  }
+  svg.innerHTML = wires.join("");
+}
+if ("ResizeObserver" in window) new ResizeObserver(debounce(drawWires, 60)).observe($("#flow"));
+document.fonts?.ready.then(() => drawWires());
+
+function highlightRoute(result) {
+  const flow = $("#flow");
+  for (const n of $$(".node.lit", flow)) n.classList.remove("lit");
+  const start = result.rule ? `rule-${result.rule.id}` : "fallback";
+  const ends = result.rule?.action === "drop" ? ["sink"] : result.channel_ids.map((id) => `ch-${id}`);
+  const lit = new Set([`src>${start}`, ...ends.map((e) => `${start}>${e}`)]);
+  for (const path of $$("#flowWires path")) {
+    const key = `${path.dataset.from}>${path.dataset.to}`;
+    path.classList.toggle("lit", lit.has(key));
+    path.classList.toggle("dim", !lit.has(key));
+  }
+  for (const key of ["src", start, ...ends]) $(`[data-node="${key}"]`, flow)?.classList.add("lit");
+}
+
+$("#flow").addEventListener("click", async (event) => {
   const target = event.target.closest("button");
   if (!target) return;
-  if (target.hasAttribute("data-goto-settings")) return setView("settings");
+  if (target.hasAttribute("data-goto-settings")) { go("settings"); return; }
   try {
+    // channels
     if (target.hasAttribute("data-test-builtin")) {
       target.disabled = true;
       const result = await api("/channels/email/test", { method: "POST" }).finally(() => { target.disabled = false; });
-      return toast(result.message, { title: "Email sent" });
+      return toast(result.message, { title: "Test email sent" });
     }
     if (target.dataset.test) {
       const channel = state.channels.find((c) => String(c.id) === target.dataset.test);
@@ -668,8 +957,27 @@ $("#channelGrid").addEventListener("click", async (event) => {
     if (target.dataset.edit) return channelModal(state.channels.find((c) => String(c.id) === target.dataset.edit));
     if (target.dataset.delete) {
       const channel = state.channels.find((c) => String(c.id) === target.dataset.delete);
-      if (!(await confirmDialog(`Delete ${channel.name}?`, "It will also be removed from any rules that use it."))) return;
+      if (!(await confirmDialog(`Delete ${channel.name}?`, "Rules that send to it will stop sending there."))) return;
       await api(`/channels/${channel.id}`, { method: "DELETE" });
+      return loadForwarding();
+    }
+    // rules
+    const row = target.closest(".rule-node");
+    if (!row) return;
+    const id = Number(row.dataset.id);
+    const rule = state.rules.find((r) => r.id === id);
+    if (target.dataset.move) {
+      const ids = state.rules.map((r) => r.id);
+      const from = ids.indexOf(id);
+      const to = from + Number(target.dataset.move);
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      state.rules = await api("/rules/reorder", { method: "POST", body: { ids } });
+      return renderRoutingFlow();
+    }
+    if (target.hasAttribute("data-edit-rule")) return ruleModal(rule);
+    if (target.hasAttribute("data-delete-rule")) {
+      if (!(await confirmDialog(`Delete the rule “${rule.name}”?`, "Messages it used to catch will be checked against the rules below it."))) return;
+      await api(`/rules/${id}`, { method: "DELETE" });
       loadForwarding();
     }
   } catch (error) { toastError(error); }
@@ -683,22 +991,22 @@ function channelModal(channel = null) {
   const current = channel || { name: "", type: "telegram", config: {}, enabled: true, is_default: true, alerts: true };
   modal.innerHTML = `
     <form id="channelForm">
-      <div class="modal-head"><h2>${channel ? "Edit channel" : "Add channel"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
+      <div class="modal-head"><h2>${channel ? "Edit channel" : "Add a channel"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
       <div class="modal-body">
         <div class="field-row">
           <label class="field"><span>Type</span><select class="select" name="type">${Object.entries(types).map(([key, t]) => `<option value="${key}" ${key === current.type ? "selected" : ""}>${escapeHtml(t.label)}</option>`).join("")}</select></label>
-          <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(current.name)}" placeholder="e.g. My Telegram"></label>
+          <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(current.name)}" placeholder="My Telegram"></label>
         </div>
         <p class="help" id="typeHelp"></p>
         <div id="typeFields"></div>
-        <label class="switch field"><input type="checkbox" name="enabled" ${current.enabled ? "checked" : ""}><span>Enabled</span></label>
-        <label class="switch field"><input type="checkbox" name="is_default" ${current.is_default ? "checked" : ""}><span>Default: receives SMS that match no rule</span></label>
-        <label class="switch field"><input type="checkbox" name="alerts" ${current.alerts ? "checked" : ""}><span>Alerts: phone offline / back online</span></label>
+        <label class="switch field"><input type="checkbox" name="enabled" ${current.enabled ? "checked" : ""}><span>Turned on</span></label>
+        <label class="switch field"><input type="checkbox" name="is_default" ${current.is_default ? "checked" : ""}><span>Default: gets SMS that no rule matches</span></label>
+        <label class="switch field"><input type="checkbox" name="alerts" ${current.alerts ? "checked" : ""}><span>Tell me here when the phone goes offline or comes back</span></label>
       </div>
       <div class="modal-foot">
         <span class="inline-status" id="channelStatus" role="status"></span>
         <button class="btn" type="button" id="channelTest">Send test</button>
-        <button class="btn primary" type="submit">${channel ? "Save" : "Add channel"}</button>
+        <button class="btn primary" type="submit">${channel ? "Save channel" : "Add channel"}</button>
       </div>
     </form>`;
   const form = $("#channelForm");
@@ -709,7 +1017,7 @@ function channelModal(channel = null) {
     $("#typeHelp").textContent = spec.help;
     $("#typeFields").innerHTML = spec.fields.map((f) => {
       const value = channel && channel.type === type && !f.secret ? channel.config[f.key] || "" : "";
-      const placeholder = f.secret && saved.includes(f.key) ? "Saved. Leave blank to keep" : f.placeholder || "";
+      const placeholder = f.secret && saved.includes(f.key) ? "Saved. Leave blank to keep it" : f.placeholder || "";
       const required = f.required && !(f.secret && saved.includes(f.key));
       return `<label class="field"><span>${escapeHtml(f.label)}</span><input class="input" name="cfg_${f.key}" ${f.secret ? 'type="password" autocomplete="new-password"' : ""} ${required ? "required" : ""} value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}"></label>`;
     }).join("");
@@ -753,94 +1061,36 @@ function channelModal(channel = null) {
 }
 $("#addChannel").addEventListener("click", () => channelModal());
 
-function describeRule(r) {
-  const conds = [];
-  if (r.match_sender) conds.push(`sender contains <b>${escapeHtml(r.match_sender)}</b>`);
-  if (r.match_body) conds.push(`message contains <b>${escapeHtml(r.match_body)}</b>`);
-  if (r.match_device) conds.push(`phone is <b>${escapeHtml(r.match_device)}</b>`);
-  if (r.otp_only) conds.push("it contains a <b>verification code</b>");
-  const when = conds.length ? `If ${conds.join(" and ")}` : "Every SMS";
-  const then = r.action === "drop"
-    ? "archive only (don't forward)"
-    : `forward to ${r.channel_ids.map((id) => `<b>${escapeHtml(channelName(id))}</b>`).join(", ")}`;
-  return `${when} → ${then}`;
-}
-
-function renderRules() {
-  const list = $("#ruleList");
-  if (!state.rules.length) {
-    list.innerHTML = `<div class="card empty">${icon("route", "i")}<strong>No rules yet</strong>All SMS go to your default channels. Add a rule to route codes, banks or a specific phone somewhere else.</div>`;
-    return;
-  }
-  list.innerHTML = state.rules.map((r, i) => `
-    <div class="card rule ${r.enabled ? "" : "disabled"}" data-id="${r.id}">
-      <div class="rule-order">
-        <button class="icon-btn" data-move="-1" type="button" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("up")}</button>
-        <span class="rule-num">${i + 1}</span>
-        <button class="icon-btn" data-move="1" type="button" aria-label="Move down" ${i === state.rules.length - 1 ? "disabled" : ""}>${icon("down")}</button>
-      </div>
-      <div><div class="rule-name">${escapeHtml(r.name)}${r.enabled ? "" : ' <span class="tag">Disabled</span>'}</div><div class="rule-desc">${describeRule(r)}</div></div>
-      <div class="rule-side">
-        <button class="btn sm" data-edit-rule type="button">${icon("edit")}Edit</button>
-        <button class="icon-btn danger" data-delete-rule type="button" aria-label="Delete rule">${icon("trash", "i")}</button>
-      </div>
-    </div>`).join("");
-}
-
-$("#ruleList").addEventListener("click", async (event) => {
-  const row = event.target.closest(".rule");
-  const button = event.target.closest("button");
-  if (!row || !button) return;
-  const id = Number(row.dataset.id);
-  const rule = state.rules.find((r) => r.id === id);
-  try {
-    if (button.dataset.move) {
-      const ids = state.rules.map((r) => r.id);
-      const from = ids.indexOf(id);
-      const to = from + Number(button.dataset.move);
-      [ids[from], ids[to]] = [ids[to], ids[from]];
-      state.rules = await api("/rules/reorder", { method: "POST", body: { ids } });
-      return renderRules();
-    }
-    if (button.hasAttribute("data-edit-rule")) return ruleModal(rule);
-    if (button.hasAttribute("data-delete-rule")) {
-      if (!(await confirmDialog(`Delete rule “${rule.name}”?`, "SMS it used to route will fall through to later rules or the defaults."))) return;
-      await api(`/rules/${id}`, { method: "DELETE" });
-      loadForwarding();
-    }
-  } catch (error) { toastError(error); }
-});
-
 function ruleModal(rule = null) {
   const modal = $("#modal");
   const r = rule || { name: "", enabled: true, match_sender: "", match_body: "", match_device: "", otp_only: false, action: "forward", channel_ids: [] };
   const deviceNames = state.devices.map((d) => d.device_name);
   modal.innerHTML = `
     <form id="ruleForm">
-      <div class="modal-head"><h2>${rule ? "Edit rule" : "Add rule"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
+      <div class="modal-head"><h2>${rule ? "Edit rule" : "Add a rule"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
       <div class="modal-body">
-        <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(r.name)}" placeholder="e.g. Bank codes to Telegram"></label>
-        <p class="help">All filled-in conditions must match. Separate alternatives with commas; wrap a pattern in /slashes/ for a regular expression.</p>
-        <label class="field"><span>Sender contains</span><input class="input" name="match_sender" maxlength="500" value="${escapeHtml(r.match_sender)}" placeholder="e.g. HDFC, Chase, +1555"></label>
-        <label class="field"><span>Message contains</span><input class="input" name="match_body" maxlength="500" value="${escapeHtml(r.match_body)}" placeholder="e.g. debited, /order #\\d+/"></label>
-        <label class="field"><span>Phone</span><select class="select" name="match_device"><option value="">Any phone</option>${
+        <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(r.name)}" placeholder="Bank codes to Telegram"></label>
+        <p class="help">Every condition you fill in must match. Separate alternatives with commas, or wrap a pattern in /slashes/ to use a regular expression.</p>
+        <label class="field"><span>Sender contains</span><input class="input" name="match_sender" maxlength="500" value="${escapeHtml(r.match_sender)}" placeholder="HDFC, Chase, +1555"></label>
+        <label class="field"><span>Text contains</span><input class="input" name="match_body" maxlength="500" value="${escapeHtml(r.match_body)}" placeholder="debited, /order #\\d+/"></label>
+        <label class="field"${multiPhone() || r.match_device ? "" : " hidden"}><span>Phone</span><select class="select" name="match_device"><option value="">Any phone</option>${
           [...new Set([...deviceNames, r.match_device].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}" ${n === r.match_device ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")
         }</select></label>
-        <label class="switch field"><input type="checkbox" name="otp_only" ${r.otp_only ? "checked" : ""}><span>Only SMS containing a verification code</span></label>
+        <label class="switch field"><input type="checkbox" name="otp_only" ${r.otp_only ? "checked" : ""}><span>Only SMS with a verification code</span></label>
         <div class="field"><span>Then</span>
           <div class="radio-row">
-            <label><input type="radio" name="action" value="forward" ${r.action === "forward" ? "checked" : ""}>Forward to channels</label>
-            <label><input type="radio" name="action" value="drop" ${r.action === "drop" ? "checked" : ""}>Archive only (don't forward)</label>
+            <label><input type="radio" name="action" value="forward" ${r.action === "forward" ? "checked" : ""}>Send to channels</label>
+            <label><input type="radio" name="action" value="drop" ${r.action === "drop" ? "checked" : ""}>Keep in the inbox only</label>
           </div>
         </div>
         <div class="field" id="ruleChannels"><span>Channels</span>
           <div class="check-list">${state.channels.map((c) => `
-            <label><input type="checkbox" name="channel" value="${escapeHtml(c.id)}" ${r.channel_ids.includes(String(c.id)) ? "checked" : ""} ${c.builtin && !c.enabled ? "disabled" : ""}>${escapeHtml(c.name)}${c.enabled ? "" : ' <span class="faint">(disabled)</span>'}</label>`).join("")}
+            <label><input type="checkbox" name="channel" value="${escapeHtml(c.id)}" ${r.channel_ids.includes(String(c.id)) ? "checked" : ""} ${c.builtin && !c.enabled ? "disabled" : ""}>${escapeHtml(c.name)}${c.enabled ? "" : ' <span class="faint">(off)</span>'}</label>`).join("")}
           </div>
         </div>
-        <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Enabled</span></label>
+        <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Rule is on</span></label>
       </div>
-      <div class="modal-foot"><span class="inline-status" id="ruleStatus" role="status"></span><button class="btn" value="cancel" formmethod="dialog" formnovalidate>Cancel</button><button class="btn primary" type="submit">${rule ? "Save" : "Add rule"}</button></div>
+      <div class="modal-foot"><span class="inline-status" id="ruleStatus" role="status"></span><button class="btn" value="cancel" formmethod="dialog" formnovalidate>Cancel</button><button class="btn primary" type="submit">${rule ? "Save rule" : "Add rule"}</button></div>
     </form>`;
   const form = $("#ruleForm");
   const toggleChannels = () => { $("#ruleChannels").hidden = form.elements.action.value === "drop"; };
@@ -881,10 +1131,12 @@ $("#previewForm").addEventListener("submit", async (event) => {
       method: "POST",
       body: { sender: form.elements.sender.value, message: form.elements.message.value, device_name: form.elements.device_name.value || null },
     });
-    const code = result.otp ? ` Detected code <b>${escapeHtml(result.otp)}</b>.` : "";
-    if (result.rule?.action === "drop") out.innerHTML = `Matches rule <b>${escapeHtml(result.rule.name)}</b>: archived only, not forwarded.${code}`;
-    else if (!result.channels.length) out.innerHTML = `${result.rule ? `Matches rule <b>${escapeHtml(result.rule.name)}</b>, but` : "No rule matches and"} no enabled channels would receive it. It is still saved to the inbox.${code}`;
-    else out.innerHTML = `${result.rule ? `Matches rule <b>${escapeHtml(result.rule.name)}</b>` : "No rule matches, so it goes to the defaults"}: ${result.channels.map((c) => `<b>${escapeHtml(c)}</b>`).join(", ")}.${code}`;
+    const code = result.otp ? ` It contains the code <b>${escapeHtml(result.otp)}</b>.` : "";
+    const ruleText = result.rule ? `Rule <b>${escapeHtml(result.rule.name)}</b> catches it` : "No rule catches it, so it goes to your defaults";
+    if (result.rule?.action === "drop") out.innerHTML = `${ruleText} and keeps it in the inbox only.${code}`;
+    else if (!result.channels.length) out.innerHTML = `${ruleText}, but no channel that's turned on would get it. It's still saved to your inbox.${code}`;
+    else out.innerHTML = `${ruleText}: sent to ${listJoin(result.channels.map((c) => `<b>${escapeHtml(c)}</b>`))}.${code}`;
+    highlightRoute(result);
   } catch (error) { out.textContent = error.message; }
 });
 
@@ -900,34 +1152,58 @@ async function loadLogs() {
   } catch (error) { toastError(error); }
 }
 
-function logHtml(log) {
-  return `
-    <div class="log ${escapeHtml(log.level.toLowerCase())}">
-      <span class="log-level"><span class="dot"></span>${escapeHtml(log.level)}</span>
-      <div><div class="log-event">${escapeHtml(log.event)}</div><div class="log-details">${escapeHtml(log.details)}</div></div>
-      <span class="log-time">${timeTag(log.created_ts)}</span>
-    </div>`;
+function dayLabel(seconds) {
+  const date = new Date(seconds * 1000);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  if (date >= today) return "Today";
+  if (date >= new Date(today.getTime() - 86400000)) return "Yesterday";
+  return longDayFmt.format(date);
 }
 
+const LEVEL_WORD = { WARNING: "Warning", ERROR: "Error", CRITICAL: "Critical", DEBUG: "Debug" };
+
 function renderLogs() {
-  $("#logList").innerHTML = state.logs.length
-    ? state.logs.map(logHtml).join("")
-    : `<div class="empty">${icon("activity", "i")}<strong>No activity</strong>Nothing matches these filters.</div>`;
+  if (!state.logs.length) {
+    $("#logList").innerHTML = '<div class="empty"><strong>Nothing logged</strong>Nothing matches this filter.</div>';
+    return;
+  }
+  const groups = [];
+  for (const log of state.logs) {
+    const label = dayLabel(log.created_ts);
+    if (!groups.length || groups[groups.length - 1].label !== label) groups.push({ label, logs: [] });
+    groups[groups.length - 1].logs.push(log);
+  }
+  $("#logList").innerHTML = groups.map((g) => `
+    <section class="day">
+      <h2>${escapeHtml(g.label)}</h2>
+      ${g.logs.map((log) => `
+        <div class="log ${escapeHtml(log.level.toLowerCase())}">
+          <time class="log-time" title="${escapeHtml(fullTime(log.created_ts))}">${escapeHtml(clockFmt.format(new Date(log.created_ts * 1000)))}</time>
+          <span class="log-dot" aria-hidden="true"></span>
+          <div>
+            <div class="log-event">${escapeHtml(log.event)}${LEVEL_WORD[log.level] ? `<small>${LEVEL_WORD[log.level]}</small>` : ""}</div>
+            <div class="log-details">${escapeHtml(log.details)}</div>
+          </div>
+        </div>`).join("")}
+    </section>`).join("");
 }
 
 $("#levelChips").addEventListener("click", (event) => {
-  const chip = event.target.closest("[data-level]");
-  if (!chip) return;
-  state.logLevel = chip.dataset.level;
-  for (const c of $$("#levelChips .chip")) c.classList.toggle("active", c === chip);
+  const button = event.target.closest("[data-level]");
+  if (!button) return;
+  state.logLevel = button.dataset.level;
+  for (const b of $$("#levelChips button")) b.classList.toggle("active", b === button);
   loadLogs();
 });
 $("#logSearch").addEventListener("input", debounce((e) => { state.logQ = e.target.value.trim(); loadLogs(); }, 250));
 
 // ------------------------------------------------------------------ settings
 
-$("#webhookUrl").value = `${location.origin}/api/sms`;
-$("#copyWebhook").addEventListener("click", () => copyText($("#webhookUrl").value, "Webhook URL copied"));
+$("#webhookUrl").value = webhookUrl();
+$("#copyWebhook").addEventListener("click", () => copyText(webhookUrl(), "Webhook URL copied"));
+for (const button of $$(".settings-index [data-section]")) {
+  button.addEventListener("click", () => document.getElementById(button.dataset.section).scrollIntoView({ behavior: "smooth", block: "start" }));
+}
 
 async function loadSettings() {
   try {
@@ -941,13 +1217,13 @@ async function loadSettings() {
     }
     for (const field of $$("[data-secret]", form)) {
       field.value = "";
-      field.placeholder = state.settings[field.dataset.secret] ? "Saved. Leave blank to keep" : "Not set";
+      field.placeholder = state.settings[field.dataset.secret] ? "Saved. Leave blank to keep it" : "Not set";
     }
     const sso = state.settings.cf_access_sso_enabled;
     $("#ssoNote").className = `note${sso ? " ok" : ""}`;
     $("#ssoNote").textContent = sso
-      ? "Cloudflare Access SSO is on: signing in to Access is all you need for remote access."
-      : "With both set, signing in to Cloudflare Access is all you need: no second password.";
+      ? "Cloudflare Access sign-in is on. Signing in at Cloudflare is all you need."
+      : "Set both to sign in once at Cloudflare, with no second password here.";
   } catch (error) { toastError(error); }
 }
 
@@ -961,7 +1237,7 @@ $("#settingsForm").addEventListener("submit", async (event) => {
   status.className = "inline-status"; status.textContent = "Saving…";
   try {
     await api("/settings", { method: "PUT", body: data });
-    status.className = "inline-status ok"; status.textContent = "Saved";
+    status.className = "inline-status ok"; status.textContent = "Settings saved";
     loadSettings();
     if (state.channels.length) loadForwarding();
   } catch (error) {
@@ -998,10 +1274,10 @@ $("#testEmailBtn").addEventListener("click", async () => {
 function renderNotifyState() {
   const supported = "Notification" in window;
   const enabled = storage("smsRelayNotify") === "1" && supported && Notification.permission === "granted";
-  $("#notifyBtn").querySelector("span").textContent = enabled ? "Disable" : "Enable";
-  $("#notifyStatus").textContent = !supported ? "Not supported in this browser"
-    : Notification.permission === "denied" ? "Blocked in browser settings"
-      : enabled ? "On: you'll be notified when this tab is in the background" : "";
+  $("#notifyBtn").querySelector("span").textContent = enabled ? "Turn off" : "Turn on";
+  $("#notifyStatus").textContent = !supported ? "This browser doesn't support notifications."
+    : Notification.permission === "denied" ? "Notifications are blocked in this browser's site settings."
+      : enabled ? "On. You'll get a notification when this tab is in the background." : "";
 }
 $("#notifyBtn").addEventListener("click", async () => {
   if (!("Notification" in window)) return;
@@ -1013,7 +1289,7 @@ $("#notifyBtn").addEventListener("click", async () => {
 function desktopNotify(m) {
   if (!document.hidden || storage("smsRelayNotify") !== "1" || !("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    const n = new Notification(m.otp_code ? `Code ${m.otp_code} · ${m.sender}` : `SMS from ${m.sender}`, { body: m.message.slice(0, 180), tag: `sms-${m.id}`, icon: "/static/icons/icon-192.png" });
+    const n = new Notification(m.otp_code ? `Code ${m.otp_code} from ${m.sender}` : `SMS from ${m.sender}`, { body: m.message.slice(0, 180), tag: `sms-${m.id}`, icon: "/static/icons/icon-192.png" });
     n.onclick = () => { window.focus(); n.close(); };
   } catch { /* some platforms only allow notifications from a service worker */ }
 }
@@ -1049,11 +1325,18 @@ function connectEvents() {
       scheduleMarkRead();
     }
     refreshCounts();
-    toast(m.otp_code ? `Code ${m.otp_code}` : m.message.slice(0, 120), {
-      title: `New SMS from ${m.sender}`,
-      action: m.otp_code ? { label: "Copy code", run: () => copyText(m.otp_code, "Code copied") } : undefined,
-      timeout: m.otp_code ? 15000 : 6000,
-    });
+    if (m.otp_code) {
+      state.latestCode = m;
+      renderCodeHero({ arrived: true });
+    }
+    // The hero already announces codes on the inbox; toast everything else (and codes elsewhere)
+    if (!m.otp_code || state.view !== "inbox") {
+      toast(m.otp_code ? `Code ${m.otp_code}` : m.message.slice(0, 120), {
+        title: `New SMS from ${m.sender}`,
+        action: m.otp_code ? { label: "Copy code", run: () => copyText(m.otp_code, "Code copied") } : undefined,
+        timeout: m.otp_code ? 15000 : 6000,
+      });
+    }
     desktopNotify(m);
   });
   source.addEventListener("delivery", (event) => {
@@ -1063,21 +1346,23 @@ function connectEvents() {
       m.deliveries = [...(m.deliveries || []), { channel: d.channel, status: d.status, error: d.error, created_at: "" }];
       renderThread();
     }
-    if (d.status === "failed") { loadStats(); toast(`${d.channel}: ${d.error || "delivery failed"}`, { title: "Forwarding failed", tone: "error" }); }
+    if (d.status === "failed") { loadStats(); toast(d.error || "Delivery failed", { title: `Couldn't reach ${d.channel}`, tone: "error" }); }
   });
   source.addEventListener("device", (event) => {
     const d = JSON.parse(event.data);
     const index = state.devices.findIndex((x) => x.device_name === d.device_name);
     if (index >= 0) state.devices[index] = d; else { state.devices.unshift(d); renderDeviceOptions(); }
-    renderDevices();
+    renderPhoneStrip();
+    if (state.view === "phone") renderPhone();
     loadStatsSoon();
-    if (state.selectedDevice === d.device_name) loadHistorySoon();
+    if (currentDevice()?.device_name === d.device_name) { loadStripHistorySoon(); loadHistorySoon(); }
   });
   source.addEventListener("device_removed", (event) => {
     const { device_name: name } = JSON.parse(event.data);
     state.devices = state.devices.filter((d) => d.device_name !== name);
-    renderDevices();
     renderDeviceOptions();
+    renderPhoneStrip();
+    if (state.view === "phone") renderPhone();
   });
   source.addEventListener("messages_changed", () => { refreshCounts(); });
   source.addEventListener("log", (event) => {
@@ -1089,15 +1374,14 @@ function connectEvents() {
     if (state.view === "activity") renderLogs();
   });
   source.onerror = async () => {
-    setLive(false, "Reconnecting…");
+    setLive(false, "Reconnecting");
     // EventSource retries on its own; meanwhile poll so the page never goes stale
     if (!pollTimer) pollTimer = setInterval(() => { refreshCounts(); loadDevices(); }, 15000);
     // A 401 behind Cloudflare Access shows up here as an error; surface the sign-in screen
-    try { await api("/me"); } catch { /* api() shows the login screen on 401 */ }
+    try { await api("/me"); } catch { /* api() shows the sign-in screen on 401 */ }
   };
 }
 const loadStatsSoon = debounce(loadStats, 500);
-const loadHistorySoon = debounce(loadHistory, 800);
 
 // ------------------------------------------------------------------ boot
 
@@ -1112,15 +1396,16 @@ async function boot() {
     return;
   }
   renderIdentity();
-  await Promise.all([loadStats(), loadConversations(), loadMessages(), loadDevices()]);
+  await Promise.all([loadStats(), loadConversations(), loadMessages(), loadDevices(), loadLatestCode()]);
+  setView(resolveView(location.hash) || "inbox");
+  loadStripHistory();
   connectEvents();
-  const view = location.hash.slice(1);
-  if (VIEWS.includes(view)) setView(view);
 }
 
+state.selectedDevice = storage("smsRelayPhone"); // remembered per browser; falls back to the latest phone
 applyTheme(document.documentElement.dataset.theme || "");
 renderNotifyState();
-setInterval(refreshRelativeTimes, 30000);
+setInterval(() => { refreshRelativeTimes(); tickCodeHero(); }, 15000);
 boot();
 
 if ("serviceWorker" in navigator) {

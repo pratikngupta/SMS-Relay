@@ -174,3 +174,27 @@ export function lineChart(container, points, {
       points.slice(-50).reverse().map((p) => [escape(timeFormat(p.t, true)), format(p.v)]));
   });
 }
+
+/** Tiny axis-less trend line (phone strip). points: [{t (ms), v}] */
+export function sparkline(container, points, { yMax = 100, label = "", height = 46 } = {}) {
+  observe(container, () => {
+    if (points.length < 2) {
+      container.innerHTML = `<div class="chart-empty spark-empty">Not enough check-ins yet</div>`;
+      return;
+    }
+    container.innerHTML = "";
+    const width = Math.max(container.clientWidth, 80);
+    const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img" }, container);
+    const t0 = points[0].t;
+    const span = Math.max(points[points.length - 1].t - t0, 1);
+    const pad = 5;
+    const coords = points.map((p) => [pad + ((p.t - t0) / span) * (width - pad * 2), pad + (1 - Math.min(p.v, yMax) / yMax) * (height - pad * 2)]);
+    const d = coords.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
+    el("path", { class: "area", d: `${d}L${coords[coords.length - 1][0]},${height}L${coords[0][0]},${height}Z` }, svg);
+    el("path", { class: "line", d }, svg);
+    const [lx, ly] = coords[coords.length - 1];
+    el("circle", { class: "point", cx: lx, cy: ly, r: 4 }, svg);
+    const values = points.map((p) => p.v);
+    svg.setAttribute("aria-label", `${label}: from ${values[0]} to ${values[values.length - 1]}, low ${Math.min(...values)}, high ${Math.max(...values)}`);
+  });
+}

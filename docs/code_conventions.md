@@ -72,14 +72,39 @@ with connect(settings) as conn:            # commits on success, always closes
 - `localStorage` only for per-browser conveniences (theme, notification opt-in), always
   wrapped in try/catch via `storage()`.
 
+## Visual design ("Airmail")
+
+SMS are letters relayed from your phone. Keep these choices consistent:
+
+- **One bold element:** the red/blue airmail border appears **only** on the "Latest code" card
+  (`.code-hero`). Don't add stripes, gradients or colored borders elsewhere.
+- **Fewer boxes:** surfaces only where content is interactive (inbox panes, code card, flow
+  nodes, modals). Elsewhere use type, spacing and 1px rules (`--rule`).
+- **Messages are letters:** a rotated postmark (date + 24-hour time) replaces the timestamp
+  line; blue ink means unread.
+- **Single-phone first:** the inbox opens with the phone strip; phone filters/switchers only
+  appear when more than one phone exists (`multiPhone()` in `app.js`).
+- **Motion only on action:** the code card's arrival and the "Copied" stamp. Everything is
+  disabled under `prefers-reduced-motion`.
+- **Copy:** sentence case, plain words, no all-caps eyebrows, no "A · B · C" meta strings.
+
+Fonts are self-hosted in `static/fonts/` (OFL, see its README): **Bricolage Grotesque** for
+headings and names, **Atkinson Hyperlegible Next** for body/UI (keeps 0/O and 1/l distinct),
+**Atkinson Hyperlegible Mono** only for code digits. Type scale is 1.25 (`--t-xs` … `--t-4xl`).
+
 ## CSS
 
-- Design tokens on `:root`; dark values duplicated under
+- Tokens on `:root` (`--paper`, `--sheet`, `--ink`, `--ink-2/3`, `--air-blue`, `--air-red`,
+  `--rule`); dark values duplicated under
   `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` and `:root[data-theme="dark"]`.
-- Chart colors: `--series-1` (one series per chart), `--grid`, text tokens for labels.
+- Chart colors: `--series-1` (validated with the dataviz palette validator: `#2a4fa0` light,
+  `#6b8ce0` dark), `--grid`, ink tokens for labels.
 - Status colors `--good/--warning/--critical` are reserved for status and always paired
-  with a label or icon.
-- Mobile breakpoint 760 px (bottom tab bar); 900/1100 px for grid reflows.
+  with a label.
+- Don't put `backdrop-filter`/`transform` on an ancestor of a `position: fixed` element: it
+  re-anchors it (this broke the mobile bottom nav once).
+- Breakpoints: 760 px (bottom tab bar, single column), 1060 px (routing flow stacks, settings
+  index hides).
 
 ## Copy & naming
 

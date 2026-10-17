@@ -70,9 +70,14 @@ running process keeps using the new path for new connections).
 
 ## Frontend
 
-- `index.html`: shell, SVG icon sprite, five views (inbox, phones, forwarding, activity,
-  settings), `<dialog>` for modals, sign-in overlay.
+- `index.html`: top bar, SVG icon sprite, five views (`#inbox`, `#phone`, `#routing`,
+  `#activity`, `#settings`; old `#phones`/`#forwarding` hashes still resolve), `<dialog>` for
+  modals, sign-in overlay.
 - `app.js`: state object, `api()` wrapper, per-view load/render functions, SSE handlers,
-  hash routing (`#phones`), toasts, theme, notifications, service worker registration.
-- `charts.js`: `barChart` and `lineChart` (SVG, ResizeObserver, tooltip, "View data" table).
+  hash routing, toasts, theme, notifications, service worker registration. Key renderers:
+  `renderPhoneStrip`, `renderCodeHero` (newest code < 10 min old, ticks every 15 s),
+  `messageHtml` (postmarked letters), `renderPhone`, `renderRoutingFlow` + `drawWires`
+  (SVG connectors phone → rules → channels; `highlightRoute` lights the "Try a message" path),
+  `renderLogs` (grouped by day).
+- `charts.js`: `barChart`, `lineChart`, `sparkline` (SVG, ResizeObserver, tooltip, "View data" table).
 - `sw.js`: network-first cache for the shell; never caches `/api/` or `/dashboard/api/`.

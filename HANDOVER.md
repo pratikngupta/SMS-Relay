@@ -22,6 +22,16 @@ The v2 dashboard rework is complete and committed (see SPEC.md §7):
 Everything was verified manually (curl, unit-level Python calls, headless-Chrome screenshots on
 desktop/mobile in light/dark). See `docs/security.md` for the regression checklist used.
 
+### Dashboard redesign ("Airmail", 2026-10-16, same session)
+
+Full frontend redesign built around a single phone: top bar instead of sidebar, phone strip +
+"Latest code" airmail card on the inbox, postmarked letters, Phone page (big status + charts),
+Routing as a phones → rules → channels flow diagram with path highlighting, Activity timeline
+grouped by day, Settings as one column with a section index. Self-hosted fonts in
+`static/fonts/`. Backend change: `app/otp.py` now also joins 4+4 split codes ("7316 0528").
+Verified with headless Chrome on desktop/mobile, light/dark, reduced motion, keyboard focus,
+live SMS arrival, two-phone switcher, tunnel sign-in, rule/channel/settings edits.
+
 ## Not verified / possibly broken
 
 | Item | Why it's unverified | How to verify |
@@ -42,6 +52,9 @@ desktop/mobile in light/dark). See `docs/security.md` for the regression checkli
 - Admin sessions are signed with the admin token; there is no server-side revocation other
   than rotating the token.
 - Old deliveries keep the channel *name* at send time; renamed/deleted channels show old names.
+- Routing diagram with **several phones**: all wires start at the first phone node (rules
+  don't distinguish phones visually unless they match on phone). Fine for the 1-phone case.
+- The 10-minute countdown on the code card is a heuristic (most codes expire within 10 min).
 - `.txt` in the repo root (untracked, now gitignored) contains real API/CF tokens: delete it
   and consider rotating those tokens since they were in a plain file.
 

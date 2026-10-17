@@ -6,8 +6,8 @@ _KEYWORDS = re.compile(
     r"token|confirm\w*|código|codigo|codice|kode|kod|mã)\b|验证码|認証|인증",
     re.IGNORECASE,
 )
-# 4-8 digits, optionally split as "123 456" / "123-456", optionally prefixed like "G-123456"
-_CANDIDATE = re.compile(r"(?<![\w$€£₹.,])(?:[A-Z]{1,3}-)?(\d{3}[\s-]\d{3}|\d{4,8})(?![\w.,]\d|\d|%)")
+# 4-8 digits, optionally split as "123 456" / "1234-5678", optionally prefixed like "G-123456"
+_CANDIDATE = re.compile(r"(?<![\w$€£₹.,])(?:[A-Z]{1,3}-)?(\d{3,4}[\s-]\d{3,4}(?!\d)|\d{4,8})(?![\w.,]\d|\d|%)")
 _YEAR = re.compile(r"^(19|20)\d{2}$")
 
 
