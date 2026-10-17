@@ -1,0 +1,59 @@
+# Security model
+
+## Threats considered
+
+| Threat | Mitigation | Where |
+|---|---|---|
+| Anyone on the internet posting fake SMS | API tokens / CF service token / Access JWT required over the tunnel | `verify_ingestion_auth` |
+| Token guessing | Per-IP rate limit runs before auth; constant-time compares | `enforce_ingestion_rate_limit` |
+| Stolen phone token reads inbox or changes SMTP | Phone tokens never accepted for dashboard | `authenticate_dashboard` |
+| Remote dashboard exposure | Off by default; when on, needs Access JWT or admin token/session | `authenticate_dashboard` |
+| Forged `Cf-Access-Jwt-Assertion` header | Signature (team JWKS), `aud`, `iss`, `exp` verified | `app/access.py` |
+| CSRF via cookie auth | Non-GET needs `X-SMS-Relay: 1` (forces CORS preflight; none approved) | `require_dashboard`, `/login` |
+| DNS rebinding against the no-login LAN dashboard | Host header must be IP / localhost / `.local` / `.lan` / `.home.arpa` / `.internal` / single-label / `dashboard_hosts` | `is_trusted_lan_host` |
+| XSS | Strict CSP `default-src 'self'`; all rendered data escaped | `DASHBOARD_CSP`, `escapeHtml` |
+| Memory DoS via huge or chunked bodies | 64 KB limit counting streamed bytes | `BodySizeLimitMiddleware` |
+| Crash via NaN/Infinity | `allow_inf_nan=False`; custom 422 handler never echoes input | `HeartbeatPayload`, `validation_error_handler` |
+| Email header injection via sender | Whitespace/CRLF collapsed in headers | `_header_safe` |
+| CSV formula injection | Cells starting with `= + - @` prefixed with `'` | `_csv_safe` |
+| Secrets leaking to browser/logs | Write-only secrets; Telegram token redacted from errors | `public_settings`, `masked_config`, `channels.send` |
+| Phone telemetry leak via public health | Tunnel callers without dashboard access get only `{"status"}` | `get_health` |
+| Duplicate SMS from app retries | Forwarding runs after the response | `BackgroundTasks` |
+
+## Known gaps
+
+- `X-Forwarded-For` / `CF-Connecting-IP` are trusted from any client: a LAN device can
+  rotate them to evade the rate limit (still needs a valid token).
+- Channel secrets are stored in plaintext in SQLite; protect the DB file.
+- Admin sessions can't be revoked individually (rotate `admin_token` to sign everyone out).
+- Webhook/ntfy URLs are admin-supplied and fetched server-side (SSRF is accepted for an
+  admin-only setting).
+
+## Regression checklist
+
+Run against a temp copy (see CLAUDE.md) started with
+`SMS_API_TOKEN=phoneTokA,phoneTokB SMS_ADMIN_TOKEN=adminSecret SMS_CF_ACCESS_CLIENT_ID=cid SMS_CF_ACCESS_CLIENT_SECRET=csec SMS_RATE_LIMIT_PER_MINUTE=12`.
+
+| Request | Expected |
+|---|---|
+| App SMS with Bearer + CF headers | 201 |
+| App heartbeat to `/api/sms` via tunnel headers (`CF-Ray`) | 201 |
+| Heartbeat to `/api/heartbeat` | 200 |
+| CF service-token headers only | 201 |
+| No auth | 401 |
+| Wrong token | 403 |
+| Garbage `Cf-Access-Jwt-Assertion`, no token | 401 |
+| Heartbeat with `"battery_temp_c": NaN` | 422 |
+| 100 KB chunked body | 413 |
+| `GET /api/health` with `CF-Ray` | 200 `{"status": ...}` only |
+| `GET /dashboard/` with `CF-Ray`, tunnel dashboard disabled | 403 |
+| Dashboard API with `CF-Ray` + phone token | 403 (or 401 when enabled) |
+| `PUT /api/settings` without `X-SMS-Relay` | 403 |
+| Any dashboard route with `Host: attacker.example` | 403 |
+| `GET /api/health` with `Host: localhost:8000` (Docker healthcheck) | 200 |
+| 13th bad-token request from one IP within a minute | 429 |
+| Admin login wrong token / right token, then reload with cookie | 401 / 200 / still signed in |
+
+JWT unit test: sign tokens with a local RSA key, stub `access._jwk_clients[issuer]` with an
+object whose `get_signing_key_from_jwt` returns the public key, and check valid → accept;
+other key / expired / wrong `aud` / wrong `iss` / garbage → reject.
