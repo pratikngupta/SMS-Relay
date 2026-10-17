@@ -6,7 +6,8 @@
 |---|---|---|
 | Anyone on the internet posting fake SMS | API tokens / CF service token / Access JWT required over the tunnel | `verify_ingestion_auth` |
 | Token guessing | Per-IP rate limit runs before auth; constant-time compares | `enforce_ingestion_rate_limit` |
-| Stolen phone token reads inbox or changes SMTP | Phone tokens never accepted for dashboard | `authenticate_dashboard` |
+| Stolen phone token reads inbox or changes SMTP | Phone API tokens never accepted for dashboard | `authenticate_dashboard` |
+| Phone's Cloudflare service token used on the dashboard (bypasses 2FA) | Separate Access apps for `/dashboard` and `/api`; server only accepts **user** JWTs (with `email`) for the dashboard, service-token JWTs (`common_name`) only for ingestion | `access.is_user_token` |
 | Remote dashboard exposure | Off by default; when on, needs Access JWT or admin token/session | `authenticate_dashboard` |
 | Forged `Cf-Access-Jwt-Assertion` header | Signature (team JWKS), `aud`, `iss`, `exp` verified | `app/access.py` |
 | CSRF via cookie auth | Non-GET needs `X-SMS-Relay: 1` (forces CORS preflight; none approved) | `require_dashboard`, `/login` |
@@ -53,6 +54,7 @@ Run against a temp copy (see CLAUDE.md) started with
 | `GET /api/health` with `Host: localhost:8000` (Docker healthcheck) | 200 |
 | 13th bad-token request from one IP within a minute | 429 |
 | Admin login wrong token / right token, then reload with cookie | 401 / 200 / still signed in |
+| Service-token JWT (claims `common_name`, no `email`) → `/api/sms` / `/dashboard/api/me` | 201 / 401 |
 
 JWT unit test: sign tokens with a local RSA key, stub `access._jwk_clients[issuer]` with an
 object whose `get_signing_key_from_jwt` returns the public key, and check valid → accept;

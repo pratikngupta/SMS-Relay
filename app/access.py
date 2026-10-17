@@ -71,6 +71,11 @@ def verify_access_jwt(settings: Settings, token: str | None) -> dict | None:
         return None
 
 
+def is_user_token(claims: dict) -> bool:
+    """User sign-ins carry an email; service tokens (machines, e.g. the phone) carry only common_name."""
+    return bool(claims.get("email"))
+
+
 def access_identity(claims: dict) -> str:
     # Users carry "email"; service tokens carry "common_name" (the client ID)
     return claims.get("email") or claims.get("common_name") or claims.get("sub") or "cloudflare-access"

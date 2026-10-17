@@ -388,8 +388,11 @@ def authenticate_dashboard(request: Request, authorization: Optional[str], x_adm
 
     jwt_token = request.headers.get(access.ACCESS_JWT_HEADER) or request.cookies.get(access.ACCESS_JWT_COOKIE)
     claims = access.verify_access_jwt(settings, jwt_token)
-    if claims:
+    if claims and access.is_user_token(claims):
         return Identity("cloudflare-access", access.access_identity(claims))
+    if claims:
+        # A valid service-token JWT (the phone's credential) must never unlock the dashboard
+        logger.warning("Rejected Cloudflare Access service token %s for dashboard access", access.access_identity(claims))
 
     if settings.admin_token:
         token = extract_token(authorization, x_admin_token)
