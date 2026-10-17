@@ -162,7 +162,7 @@ Sign in once at Cloudflare, with no second password at the dashboard:
 
 The relay verifies Cloudflare's signed JWT (`Cf-Access-Jwt-Assertion` header / `CF_Authorization` cookie) against your team's public keys, audience and expiry, so a forged header is rejected even if someone reaches the origin directly. The signed-in email appears in the sidebar and in the activity log.
 
-**Phones:** you can also protect `/api/sms` and `/api/heartbeat` with an Access application that uses a **Service Auth** policy. The companion app already sends `CF-Access-Client-Id`/`CF-Access-Client-Secret`; add the phone application's AUD tag to `SMS_CF_ACCESS_AUD` and the relay accepts the JWT Cloudflare adds. Keep `/api/health` on a Bypass policy if an uptime monitor checks it.
+**Phones:** you can also protect `/api/sms` and `/api/heartbeat` with an Access application that uses a **Service Auth** policy. The companion app already sends `CF-Access-Client-Id`/`CF-Access-Client-Secret`; add the phone application's AUD tag to `SMS_CF_ACCESS_AUD` (comma-separated with the dashboard's) and the relay accepts the JWT Cloudflare adds. Keep the dashboard and the phone endpoints in **separate** Access applications so the service token can't reach the dashboard at the edge; the relay also refuses service-token JWTs (no `email` claim) on every dashboard route. Keep `/api/health` on a Bypass policy if an uptime monitor checks it.
 
 ---
 

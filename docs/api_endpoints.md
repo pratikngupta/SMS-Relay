@@ -8,7 +8,7 @@ All routes are in `main.py`. Validation errors return
 | Level | Who passes |
 |---|---|
 | **Ingestion** | Valid Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`), **or** matching `CF-Access-Client-Id` + `CF-Access-Client-Secret`, **or** an API token via `Authorization: Bearer <t>` / `Authorization: <t>` / `X-API-Token`. With nothing configured, LAN requests are open and tunnel requests get 401. Rate limit (per IP, `rate_limit_per_minute`) runs **before** auth. |
-| **Dashboard** | LAN request with a trusted Host header; or via tunnel with `allow_tunnel_dashboard=true` **and** one of: valid Access JWT (header or `CF_Authorization` cookie), admin token (`X-Admin-Token` / `Authorization`), or `sms_relay_session` cookie. Non-GET requests also need `X-SMS-Relay: 1`. |
+| **Dashboard** | LAN request with a trusted Host header; or via tunnel with `allow_tunnel_dashboard=true` **and** one of: valid Access JWT for a **user** (has an `email` claim; service-token JWTs are rejected) from the header or `CF_Authorization` cookie, admin token (`X-Admin-Token` / `Authorization`), or `sms_relay_session` cookie. Non-GET requests also need `X-SMS-Relay: 1`. |
 | **Public** | Anyone |
 
 "Tunnel request" = has a `CF-Connecting-IP` or `CF-Ray` header. Dashboard 401 bodies are
