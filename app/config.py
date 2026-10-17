@@ -8,6 +8,12 @@ from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def normalize_team_domain(value) -> str:
+    """Accept "team.cloudflareaccess.com", "https://team.cloudflareaccess.com/" etc."""
+    value = re.sub(r"^https?://", "", str(value or "").strip(), flags=re.I)
+    return value.split("/")[0]
+
+
 class Settings(BaseSettings):
     api_token: str = ""
     admin_token: str = ""
@@ -27,8 +33,23 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: EmailStr | None = None
     smtp_use_tls: bool = True
+    # Cloudflare Access single sign-on for the dashboard (team domain, e.g. "myteam.cloudflareaccess.com",
+    # and the Application Audience (AUD) tag; several AUD tags may be comma-separated)
+    cf_access_team_domain: str = ""
+    cf_access_aud: str = ""
+    # Extra hostnames allowed for LAN dashboard access (IPs, localhost, *.local etc. are always allowed)
+    dashboard_hosts: str = ""
+    retention_days: int = Field(default=0, ge=0, le=3650)
+    log_retention_days: int = Field(default=30, ge=1, le=3650)
+    offline_after_minutes: int = Field(default=300, ge=5, le=10080)
+    notify_device_offline: bool = True
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="SMS_", extra="ignore")
+
+    @field_validator("cf_access_team_domain", mode="before")
+    @classmethod
+    def normalize_team_domain(cls, value):
+        return normalize_team_domain(value)
 
 
 class SettingsUpdate(BaseModel):
@@ -49,6 +70,16 @@ class SettingsUpdate(BaseModel):
     smtp_password: str = ""
     smtp_from: EmailStr | None = None
     smtp_use_tls: bool = True
+    # Cloudflare Access single sign-on for the dashboard (team domain, e.g. "myteam.cloudflareaccess.com",
+    # and the Application Audience (AUD) tag; several AUD tags may be comma-separated)
+    cf_access_team_domain: str = ""
+    cf_access_aud: str = ""
+    # Extra hostnames allowed for LAN dashboard access (IPs, localhost, *.local etc. are always allowed)
+    dashboard_hosts: str = ""
+    retention_days: int = Field(default=0, ge=0, le=3650)
+    log_retention_days: int = Field(default=30, ge=1, le=3650)
+    offline_after_minutes: int = Field(default=300, ge=5, le=10080)
+    notify_device_offline: bool = True
 
     @field_validator("forwarding_email", mode="before")
     @classmethod
@@ -62,6 +93,11 @@ class SettingsUpdate(BaseModel):
         except ValueError as error:
             raise ValueError("Forwarding email addresses must be valid and comma-separated") from error
         return ", ".join(normalized)
+
+    @field_validator("cf_access_team_domain", mode="before")
+    @classmethod
+    def normalize_team_domain(cls, value):
+        return normalize_team_domain(value)
 
     @field_validator("smtp_from", mode="before")
     @classmethod
@@ -89,6 +125,8 @@ def public_settings(settings: Settings) -> dict[str, Any]:
     values["api_token_count"] = len(tokens)
     values["has_admin_token"] = bool(settings.admin_token)
     values["has_cf_access_secret"] = bool(settings.cf_access_client_secret)
+    values["has_smtp_password"] = bool(settings.smtp_password)
+    values["cf_access_sso_enabled"] = bool(settings.cf_access_team_domain and settings.cf_access_aud)
     return values
 
 

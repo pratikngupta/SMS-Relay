@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <pattern id="air" width="72" height="72" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="72" height="72" fill="#fafbfc"/>
+      <rect width="22" height="72" fill="#c53b3e"/>
+      <rect x="36" width="22" height="72" fill="#2a4fa0"/>
+    </pattern>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#air)"/>
+  <rect x="44" y="44" width="424" height="424" rx="78" fill="#fafbfc"/>
+  <g fill="none" stroke="#17233a" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="112" y="156" width="288" height="200" rx="26"/>
+    <path d="m124 172 132 100 132-100"/>
+  </g>
+</svg>

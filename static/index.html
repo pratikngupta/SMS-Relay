@@ -2,110 +2,300 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#EDF1F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E1524" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>SMS Relay</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <link rel="manifest" href="/dashboard/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="preload" href="/static/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/styles.css?v=6">
+  <script src="/static/theme.js?v=6"></script>
 </head>
 <body>
-  <main class="shell">
-    <header class="topbar">
-      <div>
-        <p class="eyebrow">PRIVATE MESSAGE ROUTER</p>
-        <h1>SMS Relay</h1>
-        <p class="subtitle">A calm place to receive, search, and route your messages.</p>
-      </div>
-      <div class="pulse" title="Latest heartbeat from the phone"><span id="statusDot"></span><span id="status">Connecting</span></div>
-    </header>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-logo" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m3.5 7 8.5 6.5L20.5 7"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-resend" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 7 8.5-7"/></symbol>
+    <symbol id="i-envelope-open" viewBox="0 0 24 24"><path d="M3 10l9-6 9 6v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m3.5 10.5 8.5 6 8.5-6"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.5 3.2 7.8 7.5 9 4.3-1.2 7.5-4.5 7.5-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-signal" viewBox="0 0 24 24"><path d="M4 20v-3M9 20v-7M14 20v-11M19 20V4"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+  </svg>
 
-    <nav class="tabs" aria-label="Primary navigation">
-      <button class="tab active" data-view="inbox">Inbox <span id="messageCount">0</span></button>
-      <button class="tab" data-view="status">Status</button>
-      <button class="tab" data-view="logs">Logs <span id="logCount">0</span></button>
-      <button class="tab" data-view="settings">Configuration</button>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <a class="wordmark" href="#inbox" aria-label="SMS Relay inbox">
+      <svg class="mark" aria-hidden="true"><use href="#i-logo"/></svg><span>SMS Relay</span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a class="nav-item" data-view="inbox" href="#inbox"><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg><span>Inbox</span><span class="badge" id="navUnread"></span></a>
+      <a class="nav-item" data-view="phone" href="#phone"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone</span><span class="badge alert" id="navOffline"></span></a>
+      <a class="nav-item" data-view="routing" href="#routing"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span>Routing</span></a>
+      <a class="nav-item" data-view="activity" href="#activity"><svg class="i" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a>
+      <a class="nav-item" data-view="settings" href="#settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
     </nav>
+    <div class="topbar-end">
+      <span class="live" id="liveStatus" role="status"><i></i><span>Connecting</span></span>
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="Theme: match system"><svg class="i"><use href="#i-auto"/></svg></button>
+      <div class="identity" id="identity"></div>
+      <button class="link-btn" id="logoutBtn" type="button" hidden>Sign out</button>
+    </div>
+  </header>
 
-    <section id="inboxView" class="view active">
-      <div class="toolbar">
-        <div>
-          <p class="section-kicker">INBOX</p>
-          <h2>Recent messages</h2>
-        </div>
-        <label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="Search sender or content"></label>
-      </div>
-      <div class="message-list" id="messageList"></div>
-    </section>
+  <main class="main" id="main" tabindex="-1">
+    <!-- ============================================================ Inbox -->
+    <section class="view" id="view-inbox" aria-labelledby="inboxTitle">
+      <h1 class="sr-only" id="inboxTitle">Inbox</h1>
+      <div class="phone-strip" id="phoneStrip"></div>
+      <div class="code-hero" id="codeHero" hidden></div>
 
-    <section id="logsView" class="view" hidden>
-      <div class="toolbar">
-        <div><p class="section-kicker">ACTIVITY</p><h2>System logs</h2></div>
-        <span class="muted">Latest application events</span>
-      </div>
-      <div class="log-list" id="logList"></div>
-    </section>
-
-    <section id="statusView" class="view" hidden>
-      <div class="toolbar">
-        <div><p class="section-kicker">DEVICE HEALTH</p><h2>Mobile fleet & telemetry</h2></div>
-        <span class="muted" id="statusViewSubtitle">Live status & health telemetry from your connected phones</span>
-      </div>
-      <div class="device-switcher" id="deviceSwitcher" hidden>
-        <span class="device-switcher-label">Connected Phones:</span>
-        <div class="device-pills" id="devicePills"></div>
-      </div>
-      <div class="health-summary"><span id="healthSummaryDot" class="health-summary-dot"></span><div><strong id="healthSummary">Waiting for heartbeat</strong><span id="healthSummaryDetail">No device data has been received yet</span></div></div>
-      <div class="status-grid">
-        <div class="status-item"><span class="status-label">Device & OS</span><strong id="healthDevice">Unknown</strong><span id="healthOs" class="status-sub">--</span></div>
-        <div class="status-item"><span class="status-label">Forwarding Service</span><strong id="healthService">Unknown</strong><span id="healthServiceDetail" class="status-sub">--</span></div>
-        <div class="status-item"><span class="status-label">Signal & Network</span><strong id="healthStatus">Unknown</strong><span id="healthNetwork" class="status-sub">--</span></div>
-        <div class="status-item"><span class="status-label">Battery & Power</span><strong id="healthBattery">--</strong><span id="healthPower" class="status-sub">--</span></div>
-        <div class="status-item"><span class="status-label">Phone SMS Stats</span><strong id="healthSmsStats">--</strong><span id="healthSmsFailed" class="status-sub">--</span></div>
-        <div class="status-item"><span class="status-label">Available Storage</span><strong id="healthStorage">--</strong><span class="status-sub">Internal Flash Memory</span></div>
-        <div class="status-item"><span class="status-label">Device Uptime</span><strong id="healthUptime">--</strong><span class="status-sub">Since Last Reboot</span></div>
-        <div class="status-item"><span class="status-label">Ping Latency</span><strong id="healthLatency">--</strong><span class="status-sub">Round-trip Server Response</span></div>
-        <div class="status-item"><span class="status-label">Last Heartbeat</span><strong id="healthTimestamp">No heartbeat received</strong><span id="healthIp" class="status-sub">--</span></div>
-      </div>
-    </section>
-
-    <section id="settingsView" class="view" hidden>
-      <div class="toolbar">
-        <div><p class="section-kicker">CONTROL PANEL</p><h2>Configuration</h2></div>
-        <span class="muted">Changes apply immediately. Host, port, and database path apply after restart.</span>
-      </div>
-      <form id="settingsForm">
-        <div class="settings-grid">
-          <fieldset><legend>Gateway & Security</legend>
-            <div class="webhook-row"><label class="webhook-url"><span>Webhook URL</span><input id="webhookUrl" type="text" readonly></label><button id="copyWebhook" class="copy-button" type="button">Copy</button></div>
-            <label>API tokens (comma-separated for multiple phones)<input name="api_token" type="password" autocomplete="off" placeholder="token1, token2 (leave blank to keep current)"></label>
-            <label>Admin token (for remote dashboard)<input name="admin_token" type="password" autocomplete="off" placeholder="Leave blank to keep current"></label>
-            <label>CF Access Client ID<input name="cf_access_client_id" autocomplete="off" placeholder="Leave blank if not using Cloudflare Access"></label>
-            <label>CF Access Client Secret<input name="cf_access_client_secret" type="password" autocomplete="off" placeholder="Leave blank to keep current"></label>
-            <label>Rate limit (requests/min per IP)<input name="rate_limit_per_minute" type="number" min="0" max="1000" required></label>
-            <label class="checkbox"><input name="allow_tunnel_dashboard" type="checkbox"> Allow Dashboard via Public Cloudflare Tunnel</label>
-            <label>Database path<input name="db_path" required></label>
-            <label>Bind host<input name="host" required></label>
-            <label>Port<input name="port" type="number" min="1" max="65535" required></label>
-            <label>Log level<select name="log_level"><option>DEBUG</option><option>INFO</option><option>WARNING</option><option>ERROR</option><option>CRITICAL</option></select></label>
-          </fieldset>
-          <fieldset><legend>Email forwarding</legend>
-            <p class="field-help">Each received SMS is sent to every address listed below. Separate addresses with commas or new lines.</p>
-            <label>Forwarding email addresses<textarea name="forwarding_email" rows="3" placeholder="you@example.com, team@example.com"></textarea></label>
-            <label>SMTP host<input name="smtp_host" placeholder="smtp.example.com"></label>
-            <label>SMTP port<input name="smtp_port" type="number" min="1" max="65535"></label>
-            <label>SMTP username<input name="smtp_username" autocomplete="off"></label>
-            <label>SMTP password<input name="smtp_password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current"></label>
-            <label>From address<input name="smtp_from" type="email" placeholder="relay@example.com"></label>
-            <label class="checkbox"><input name="smtp_use_tls" type="checkbox"> Use TLS</label>
-            <div class="test-email-box">
-              <button id="testEmailBtn" class="secondary-btn" type="button">Test email delivery</button>
-              <div id="testEmailStatus" class="test-email-status" role="status" aria-live="polite"></div>
+      <div class="inbox" id="inbox">
+        <div class="conv-pane">
+          <div class="conv-tools">
+            <label class="search"><svg class="i i-sm" aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only">Search messages</span><input class="input" id="searchInput" type="search" placeholder="Search messages"></label>
+            <div class="conv-tools-row">
+              <select class="select" id="deviceFilter" aria-label="Filter by phone" hidden><option value="">All phones</option></select>
+              <label class="switch"><input type="checkbox" id="unreadOnly"><span>Unread only</span></label>
             </div>
-          </fieldset>
+          </div>
+          <div class="conv-list" id="convList"></div>
         </div>
-        <div class="form-actions"><span id="saveStatus" class="muted"></span><button class="primary" type="submit">Save configuration</button></div>
+        <div class="thread-pane">
+          <div class="thread-head">
+            <button class="icon-btn thread-back" id="threadBack" type="button" aria-label="Back to conversations"><svg class="i"><use href="#i-back"/></svg></button>
+            <div class="thread-title"><h2 id="threadTitle">All messages</h2><p id="threadSub"></p></div>
+            <button class="icon-btn" id="markAllRead" type="button" title="Mark all as read" aria-label="Mark all as read"><svg class="i"><use href="#i-envelope-open"/></svg></button>
+            <a class="icon-btn" id="exportCsv" href="#" title="Download as CSV" aria-label="Download as CSV" download><svg class="i"><use href="#i-download"/></svg></a>
+            <button class="icon-btn danger" id="deleteConversation" type="button" title="Delete conversation" aria-label="Delete conversation" hidden><svg class="i"><use href="#i-trash"/></svg></button>
+          </div>
+          <div class="thread" id="thread"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ Phone -->
+    <section class="view" id="view-phone" aria-label="Phone">
+      <div id="phoneView"></div>
+      <div class="phone-history" id="phoneHistory" hidden>
+        <div class="history-head">
+          <h2>History</h2>
+          <div class="segmented" id="rangeChips" role="group" aria-label="Time range">
+            <button data-hours="24" type="button">24 hours</button>
+            <button class="active" data-hours="72" type="button">3 days</button>
+            <button data-hours="168" type="button">7 days</button>
+            <button data-hours="720" type="button">30 days</button>
+          </div>
+        </div>
+        <div class="chart-pair">
+          <figure><figcaption>Battery level (%)</figcaption><div class="chart" id="batteryChart"></div></figure>
+          <figure><figcaption>Time for the phone to reach the relay (ms)</figcaption><div class="chart" id="latencyChart"></div></figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ Routing -->
+    <section class="view" id="view-routing" aria-labelledby="routingTitle">
+      <header class="view-head">
+        <h1 id="routingTitle">Routing</h1>
+        <p>Every SMS is saved to your inbox. Rules are checked from the top and the first match decides where it goes. If no rule matches, it goes to your default channels.</p>
+      </header>
+
+      <div class="flow" id="flow">
+        <svg class="flow-wires" id="flowWires" aria-hidden="true"></svg>
+        <div class="flow-col flow-source" id="flowSource"></div>
+        <div class="flow-col flow-rules">
+          <h2>Rules</h2>
+          <ol class="rule-list" id="ruleList"></ol>
+          <div class="node fallback" id="fallbackNode" data-node="fallback">
+            <strong>No rule matched</strong><span>Goes to default channels</span>
+          </div>
+          <button class="add-btn" id="addRule" type="button"><svg class="i i-sm"><use href="#i-plus"/></svg>Add rule</button>
+        </div>
+        <div class="flow-col flow-channels">
+          <h2>Channels</h2>
+          <div class="channel-list" id="channelList"></div>
+          <button class="add-btn" id="addChannel" type="button"><svg class="i i-sm"><use href="#i-plus"/></svg>Add channel</button>
+        </div>
+      </div>
+
+      <form class="try" id="previewForm">
+        <h2>Try a message</h2>
+        <p>See where an SMS would go. Nothing is sent.</p>
+        <div class="try-fields">
+          <label class="field"><span>From</span><input class="input" name="sender" required maxlength="64" placeholder="Google"></label>
+          <label class="field grow"><span>Message</span><input class="input" name="message" required maxlength="5000" placeholder="G-482910 is your verification code"></label>
+          <label class="field" id="previewDeviceField" hidden><span>Phone</span><select class="select" name="device_name" id="previewDevice"><option value="">Any phone</option></select></label>
+          <button class="btn" type="submit">Show route</button>
+        </div>
+        <p class="try-result" id="previewResult" aria-live="polite"></p>
       </form>
     </section>
+
+    <!-- ============================================================ Activity -->
+    <section class="view" id="view-activity" aria-labelledby="activityTitle">
+      <header class="view-head">
+        <h1 id="activityTitle">Activity</h1>
+        <p id="volumeSummary">Everything the relay did, newest first.</p>
+      </header>
+      <figure class="volume">
+        <figcaption>Messages per day, last 14 days</figcaption>
+        <div class="chart" id="perDayChart"></div>
+      </figure>
+      <div class="log-tools">
+        <div class="segmented" id="levelChips" role="group" aria-label="Filter by level">
+          <button class="active" data-level="" type="button">All</button>
+          <button data-level="INFO" type="button">Info</button>
+          <button data-level="WARNING" type="button">Warnings</button>
+          <button data-level="ERROR" type="button">Errors</button>
+        </div>
+        <label class="search"><svg class="i i-sm" aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only">Search activity</span><input class="input" id="logSearch" type="search" placeholder="Search activity"></label>
+      </div>
+      <div class="timeline" id="logList"></div>
+    </section>
+
+    <!-- ============================================================ Settings -->
+    <section class="view" id="view-settings" aria-labelledby="settingsTitle">
+      <header class="view-head">
+        <h1 id="settingsTitle">Settings</h1>
+        <p>Changes apply when you save. Host, port and database path apply after a restart.</p>
+      </header>
+      <div class="settings-layout">
+        <nav class="settings-index" aria-label="Settings sections">
+          <button type="button" data-section="set-phone">Phone connection</button>
+          <button type="button" data-section="set-remote">Remote access</button>
+          <button type="button" data-section="set-email">Email</button>
+          <button type="button" data-section="set-alerts">Alerts and cleanup</button>
+          <button type="button" data-section="set-server">Server</button>
+          <button type="button" data-section="set-browser">This browser</button>
+        </nav>
+        <form id="settingsForm" autocomplete="off">
+          <section class="set" id="set-phone">
+            <h2>Phone connection</h2>
+            <p>Enter this address and a token in the companion app.</p>
+            <div class="field"><span>Webhook URL</span>
+              <div class="copy-field"><input class="input mono-ish" id="webhookUrl" readonly><button class="btn" type="button" id="copyWebhook"><svg class="i i-sm"><use href="#i-copy"/></svg>Copy</button></div>
+            </div>
+            <label class="field"><span>API tokens</span><input class="input" name="api_token" type="password" autocomplete="new-password" data-secret="has_api_token"><small>One per phone, separated by commas. Leave blank to keep the current tokens.</small></label>
+            <div class="field-row">
+              <label class="field"><span>Cloudflare Access client ID</span><input class="input" name="cf_access_client_id" placeholder="Optional"></label>
+              <label class="field"><span>Cloudflare Access client secret</span><input class="input" name="cf_access_client_secret" type="password" autocomplete="new-password" data-secret="has_cf_access_secret"></label>
+            </div>
+            <label class="field narrow"><span>Requests allowed per minute, per IP</span><input class="input" name="rate_limit_per_minute" type="number" min="0" max="1000" required></label>
+          </section>
+
+          <section class="set" id="set-remote">
+            <h2>Remote access</h2>
+            <p>Open the dashboard from anywhere through your Cloudflare Tunnel.</p>
+            <label class="switch field"><input type="checkbox" name="allow_tunnel_dashboard"><span>Allow the dashboard through the tunnel</span></label>
+            <div class="field-row">
+              <label class="field"><span>Cloudflare Access team domain</span><input class="input" name="cf_access_team_domain" placeholder="myteam.cloudflareaccess.com"></label>
+              <label class="field"><span>Application audience (AUD) tag</span><input class="input" name="cf_access_aud" placeholder="Copied from the Access application"></label>
+            </div>
+            <p class="note" id="ssoNote">Set both to sign in once at Cloudflare, with no second password here.</p>
+            <label class="field"><span>Admin token</span><input class="input" name="admin_token" type="password" autocomplete="new-password" data-secret="has_admin_token"><small>Only needed if you don't use Cloudflare Access.</small></label>
+            <label class="field"><span>Other local addresses for this dashboard</span><input class="input" name="dashboard_hosts" placeholder="sms.home, pi.tailnet.ts.net"><small>IP addresses, localhost and .local names always work. This blocks malicious websites from reaching the dashboard.</small></label>
+          </section>
+
+          <section class="set" id="set-email">
+            <h2>Email</h2>
+            <p>The mail server used by the built-in email channel and any email channels you add.</p>
+            <label class="field"><span>Send unmatched SMS to</span><textarea class="input" name="forwarding_email" rows="2" placeholder="you@example.com, family@example.com"></textarea><small>Leave blank to turn off the built-in email channel.</small></label>
+            <div class="field-row">
+              <label class="field"><span>SMTP server</span><input class="input" name="smtp_host" placeholder="smtp.gmail.com"></label>
+              <label class="field"><span>Port</span><input class="input" name="smtp_port" type="number" min="1" max="65535"></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span>Username</span><input class="input" name="smtp_username"></label>
+              <label class="field"><span>Password</span><input class="input" name="smtp_password" type="password" autocomplete="new-password" data-secret="has_smtp_password"></label>
+            </div>
+            <label class="field"><span>Send from</span><input class="input" name="smtp_from" type="email" placeholder="relay@example.com"></label>
+            <label class="switch field"><input type="checkbox" name="smtp_use_tls"><span>Encrypt the connection (STARTTLS)</span></label>
+            <div class="copy-field"><button class="btn" id="testEmailBtn" type="button"><svg class="i i-sm"><use href="#i-mail"/></svg>Send test email</button><span class="inline-status" id="testEmailStatus" role="status"></span></div>
+          </section>
+
+          <section class="set" id="set-alerts">
+            <h2>Alerts and cleanup</h2>
+            <p>Hear about it when your phone goes quiet, and keep the archive tidy.</p>
+            <label class="field narrow"><span>Call the phone offline after this many minutes without a check-in</span><input class="input" name="offline_after_minutes" type="number" min="5" max="10080" required><small>The app checks in every 4 hours, so 300 minutes is a good default.</small></label>
+            <label class="switch field"><input type="checkbox" name="notify_device_offline"><span>Email me when the phone goes offline or comes back</span></label>
+            <div class="field-row">
+              <label class="field"><span>Delete messages after (days)</span><input class="input" name="retention_days" type="number" min="0" max="3650" required><small>0 keeps messages forever.</small></label>
+              <label class="field"><span>Delete activity after (days)</span><input class="input" name="log_retention_days" type="number" min="1" max="3650" required></label>
+            </div>
+          </section>
+
+          <section class="set" id="set-server">
+            <h2>Server</h2>
+            <p>These apply after the relay restarts.</p>
+            <div class="field-row">
+              <label class="field"><span>Listen on address</span><input class="input" name="host" required></label>
+              <label class="field"><span>Port</span><input class="input" name="port" type="number" min="1" max="65535" required></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span>Database file</span><input class="input" name="db_path" required></label>
+              <label class="field"><span>Log detail</span><select class="select" name="log_level"><option>DEBUG</option><option>INFO</option><option>WARNING</option><option>ERROR</option><option>CRITICAL</option></select></label>
+            </div>
+          </section>
+
+          <section class="set" id="set-browser">
+            <h2>This browser</h2>
+            <p>Saved in this browser only.</p>
+            <div class="field"><span>Desktop notifications for new SMS</span>
+              <div class="copy-field"><button class="btn" id="notifyBtn" type="button"><svg class="i i-sm"><use href="#i-bell"/></svg><span>Turn on</span></button><span class="inline-status" id="notifyStatus"></span></div>
+            </div>
+            <label class="field narrow"><span>Appearance</span><select class="select" id="themeSelect"><option value="">Match system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          </section>
+
+          <div class="save-bar"><span class="inline-status" id="saveStatus" role="status"></span><button class="btn primary" type="submit">Save settings</button></div>
+        </form>
+      </div>
+    </section>
   </main>
-  <script src="/static/app.js?v=2"></script>
+
+  <dialog class="modal" id="modal"></dialog>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <div class="login" id="login" hidden>
+    <form class="login-card" id="loginForm">
+      <svg class="mark" aria-hidden="true"><use href="#i-logo"/></svg>
+      <h1>Sign in to SMS Relay</h1>
+      <p id="loginText">Enter the admin token to open the dashboard.</p>
+      <div id="loginFields">
+        <label class="field"><span>Admin token</span><input class="input" id="loginToken" type="password" autocomplete="current-password" required></label>
+        <p class="inline-status err" id="loginError" role="alert"></p>
+        <button class="btn primary wide" type="submit">Sign in</button>
+      </div>
+      <button class="btn primary wide" id="loginReload" type="button" hidden>Reload and sign in</button>
+    </form>
+  </div>
+
+  <script type="module" src="/static/app.js?v=6"></script>
 </body>
 </html>
-

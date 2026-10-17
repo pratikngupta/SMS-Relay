@@ -4,6 +4,14 @@ A secure, deployment-ready SMS ingestion gateway and forwarding server built wit
 
 ---
 
+## Dashboard Features
+
+- **Smarter inbox**: conversations grouped by sender, live updates pushed from the server (no polling), one-click copy for detected verification codes, unread tracking, filter by phone, search, CSV export, per-message resend/delete, and automatic retention cleanup.
+- **Phone monitoring**: phone status survives restarts, an alert fires when a phone misses its heartbeat (default: 5 hours without one, since the app sends every 4 hours) and again when it comes back, plus battery and latency history charts.
+- **Forwarding rules & channels**: forward to Email, Telegram, Discord, Slack, ntfy, Pushover or any webhook (HMAC-signed). Rules match sender, message text (substring or `/regex/`), phone, or "contains a verification code"; the first matching rule wins, and unmatched SMS go to the default channels. A "Test routing" box shows where an SMS would go without sending it.
+- **UI polish**: dark mode, mobile layout with bottom navigation, installable as an app (PWA), overview stats, desktop notifications, and an activity log that records who changed what (including the Cloudflare Access email).
+- **Single sign-on with Cloudflare Access**: put the dashboard behind Cloudflare Access and you sign in once at Cloudflare; the server verifies Cloudflare's signed JWT, so there is no second password. See [Remote dashboard with Cloudflare Access](#remote-dashboard-with-cloudflare-access).
+
 ## Key Features & Security Architecture
 
 - **Cloudflare Tunnel Ready**:
@@ -11,10 +19,15 @@ A secure, deployment-ready SMS ingestion gateway and forwarding server built wit
   - Records Cloudflare Ray IDs (`CF-Ray`) in logs and database for end-to-end request tracing.
 - **Built-in Route Isolation**:
   - The public webhook `/api/sms` can be exposed to the internet via Cloudflare Tunnel.
-  - Sensitive endpoints (`/`, `/api/messages`, `/api/settings`, `/api/logs`) are **automatically blocked (403 Forbidden)** when accessed via Cloudflare Tunnel unless explicitly permitted (`SMS_ALLOW_TUNNEL_DASHBOARD=true`) with an Admin Token.
+  - The dashboard and its APIs are **blocked (403)** via Cloudflare Tunnel unless `SMS_ALLOW_TUNNEL_DASHBOARD=true`. Remote access then requires a valid **Cloudflare Access JWT** (single sign-on) or the **admin token** (exchanged for an HttpOnly session cookie on the sign-in screen). Phone API tokens never grant dashboard access.
+  - LAN access needs no login, but is protected against DNS rebinding by a Host-header check (IPs, `localhost`, `*.local`, `*.lan`, single-label names, plus `SMS_DASHBOARD_HOSTS`).
+  - State-changing dashboard requests require an `X-SMS-Relay: 1` header (CSRF protection for cookie-based sign-in).
+  - Over the tunnel, `/api/health` only returns `{"status": ...}` for uptime monitoring; full phone telemetry is available locally or with the admin token.
 - **DDoS & Spam Defense**:
   - In-memory sliding-window rate limiting (configurable requests/minute per client IP).
-  - Maximum request body size enforcement (default 64 KB) to prevent memory exhaustion attacks.
+  - Rate limiting is applied before authentication, so token guessing is throttled too.
+  - Maximum request body size enforcement (default 64 KB, including chunked bodies) to prevent memory exhaustion attacks.
+  - SMTP forwarding runs after the response is sent, so a slow mail server never makes the phone time out and retry.
   - Security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`).
 - **Flexible Authentication & Multi-Mobile Fleet Support**:
   - Supports multiple mobile phones forwarding simultaneously.
@@ -36,13 +49,21 @@ A secure, deployment-ready SMS ingestion gateway and forwarding server built wit
 .
 ├── app/
 │   ├── __init__.py
+│   ├── access.py                   # Cloudflare Access JWT verification & admin session cookies
+│   ├── channels.py                 # Notification channels (email, Telegram, Discord, Slack, ntfy, Pushover, webhook)
 │   ├── config.py                   # Pydantic configuration & security schemas
-│   ├── database.py                 # SQLite database schema, WAL mode, migrations
-│   └── email_forwarder.py          # SMTP email forwarding logic
+│   ├── database.py                 # SQLite schema, WAL mode, migrations, queries
+│   ├── email_forwarder.py          # SMTP test-email helper for the Settings page
+│   ├── events.py                   # In-process pub/sub for live (SSE) dashboard updates
+│   ├── otp.py                      # Verification-code detection
+│   └── routing.py                  # Forwarding rules and delivery dispatch
 ├── static/
-│   ├── app.js                      # Web dashboard logic (IP display, live polling)
+│   ├── app.js                      # Dashboard logic
+│   ├── charts.js                   # Dependency-free SVG charts
 │   ├── index.html                  # Dashboard interface
-│   └── styles.css                  # UI styling
+│   ├── manifest.webmanifest, sw.js # Installable app (PWA)
+│   ├── styles.css                  # UI styling (light & dark)
+│   └── theme.js                    # Applies the saved theme before first paint
 ├── cloudflared.config.yml.example  # Example Cloudflare Tunnel ingress configuration
 ├── docker-compose.yml              # Production Docker Compose stack
 ├── Dockerfile                      # Production container build (non-root appuser)
@@ -91,7 +112,7 @@ To expose `/api/sms` safely to your Android phone without exposing your inbox or
    cloudflared tunnel create sms-relay
    ```
 
-3. **Configure ingress rules** using [`cloudflared.config.yml.example`](file:///Users/pratik/Developer/sms%20relay/cloudflared.config.yml.example):
+3. **Configure ingress rules** using [`cloudflared.config.yml.example`](cloudflared.config.yml.example):
    ```yaml
    tunnel: <YOUR-TUNNEL-UUID>
    credentials-file: /etc/cloudflared/<YOUR-TUNNEL-UUID>.json
@@ -125,6 +146,24 @@ Now, your webhook URL is:
 https://sms.yourdomain.com/api/sms
 ```
 
+### Remote dashboard with Cloudflare Access
+
+Sign in once at Cloudflare, with no second password at the dashboard:
+
+1. **Create an Access application** (Zero Trust → Access → Applications → Self-hosted) for `sms.yourdomain.com` with paths `dashboard` and `static`, and an **Allow** policy for your email (Google, GitHub, one-time PIN, …).
+2. **Copy the Application Audience (AUD) tag** from the application's overview, and note your team domain (`<team>.cloudflareaccess.com`).
+3. **Configure the relay** (in Settings → Remote access, or `.env`):
+   ```bash
+   SMS_ALLOW_TUNNEL_DASHBOARD=true
+   SMS_CF_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com
+   SMS_CF_ACCESS_AUD=<aud-tag>          # comma-separate several AUD tags if needed
+   ```
+4. **Route the dashboard through the tunnel**: uncomment the dashboard rule in [`cloudflared.config.yml.example`](cloudflared.config.yml.example).
+
+The relay verifies Cloudflare's signed JWT (`Cf-Access-Jwt-Assertion` header / `CF_Authorization` cookie) against your team's public keys, audience and expiry, so a forged header is rejected even if someone reaches the origin directly. The signed-in email appears in the sidebar and in the activity log.
+
+**Phones:** you can also protect `/api/sms` and `/api/heartbeat` with an Access application that uses a **Service Auth** policy. The companion app already sends `CF-Access-Client-Id`/`CF-Access-Client-Secret`; add the phone application's AUD tag to `SMS_CF_ACCESS_AUD` and the relay accepts the JWT Cloudflare adds. Keep `/api/health` on a Bypass policy if an uptime monitor checks it.
+
 ---
 
 ### Option C: Bare-Metal / Systemd
@@ -152,7 +191,14 @@ Variables can be placed in `.env` or set as environment variables with the `SMS_
 | Variable | Default | Description |
 |---|---|---|
 | `SMS_API_TOKEN` | `""` | Secret token(s) for `/api/sms` & `/api/heartbeat` (comma-separated for multiple phones) |
-| `SMS_ADMIN_TOKEN` | `""` | Secret token for remote dashboard access |
+| `SMS_ADMIN_TOKEN` | `""` | Fallback sign-in for the remote dashboard when Cloudflare Access SSO isn't configured |
+| `SMS_CF_ACCESS_TEAM_DOMAIN` | `""` | Cloudflare Access team domain for dashboard SSO (e.g. `myteam.cloudflareaccess.com`) |
+| `SMS_CF_ACCESS_AUD` | `""` | Access Application Audience tag(s), comma-separated |
+| `SMS_DASHBOARD_HOSTS` | `""` | Extra hostnames allowed for LAN dashboard access (DNS-rebinding protection) |
+| `SMS_OFFLINE_AFTER_MINUTES` | `300` | Minutes without a heartbeat before a phone is marked offline and an alert is sent |
+| `SMS_NOTIFY_DEVICE_OFFLINE` | `true` | Email the default recipients when a phone goes offline / comes back |
+| `SMS_RETENTION_DAYS` | `0` | Delete messages older than this many days (`0` keeps forever) |
+| `SMS_LOG_RETENTION_DAYS` | `30` | Delete activity log entries older than this many days |
 | `SMS_CF_ACCESS_CLIENT_ID` | `""` | Optional Cloudflare Access Service Token Client ID |
 | `SMS_CF_ACCESS_CLIENT_SECRET` | `""` | Optional Cloudflare Access Service Token Client Secret |
 | `SMS_ALLOW_TUNNEL_DASHBOARD` | `false` | When `false`, blocks dashboard access via Cloudflare Tunnel |
@@ -268,12 +314,19 @@ Variables can be placed in `.env` or set as environment variables with the `SMS_
 
 ---
 
-### 3. Health & Telemetry Query
+### 3. Dashboard API
+
+The dashboard uses `/dashboard/api/*` (same authentication rules as the dashboard; non-GET requests need `X-SMS-Relay: 1`):
+messages (`/messages`, `/conversations`, `/messages/bulk`, `/messages/{id}/resend`, `/messages/export.csv`), `/stats`, devices (`/devices`, `/device-history`), `/channels`, `/rules` (`/rules/reorder`, `/rules/preview`), `/logs`, `/settings`, `/me`, `/login`, `/logout`, and `/events` (Server-Sent Events: `message`, `delivery`, `device`, `log`, …).
+
+### 4. Health & Telemetry Query
 
 - **Endpoints**:
   - `GET /api/health`: Overall system health and multi-device telemetry overview
   - `GET /api/health?device=<device_name>`: Telemetry specifically for a named device
   - `GET /api/devices`: List of all registered mobile devices and their latest status
+
+  Full responses (below) are returned locally or with the admin token. Via Cloudflare Tunnel without the admin token, `/api/health` returns only `{"status": "healthy" | "degraded" | "unknown"}` and `/api/devices` is blocked.
 
 - **Response** (`200 OK`):
 ```json

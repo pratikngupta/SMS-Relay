@@ -1,19 +1,36 @@
+import asyncio
+import csv
+import io
+import ipaddress
 import logging
 import re
 import secrets
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal, Optional
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any, Literal, Optional, Union
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, field_validator
 from starlette.staticfiles import StaticFiles
 
+from app import access, database as db
+from app.channels import CHANNEL_TYPES, Notification, masked_config, secret_keys, validate_config
 from app.config import Settings, SettingsUpdate, get_api_tokens, load_persisted_settings, public_settings, save_settings
-from app.database import find_logs, find_messages, init_db, insert_message, record_log
-from app.email_forwarder import forward_sms, send_test_email
+from app.email_forwarder import send_test_email
+from app.events import broker
+from app.otp import extract_otp
+from app.routing import (
+    BUILTIN_EMAIL_ID,
+    builtin_email_channel,
+    dispatch_message,
+    resolve_destinations,
+    send_alert,
+    send_to_channel,
+)
 
 
 settings = Settings()
@@ -23,9 +40,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger("sms_gateway")
 
+SERVER_STARTED_AT = time.time()
+MAX_TRACKED_DEVICES = 50
+MONITOR_INTERVAL_SECONDS = 60
+PURGE_INTERVAL_SECONDS = 3600
+SSE_KEEPALIVE_SECONDS = 20
+CSRF_HEADER = "x-sms-relay"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+DASHBOARD_CSP = (
+    "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
 
 class InMemoryRateLimiter:
     """Sliding-window in-memory rate limiter per IP address."""
+    MAX_TRACKED_KEYS = 10000
+
     def __init__(self):
         self.requests: dict[str, list[float]] = defaultdict(list)
 
@@ -34,6 +64,10 @@ class InMemoryRateLimiter:
             return True
         now = time.time()
         window_start = now - window_seconds
+        if len(self.requests) > self.MAX_TRACKED_KEYS:
+            self.requests = defaultdict(list, {
+                k: v for k, v in self.requests.items() if v and v[-1] > window_start
+            })
         valid_requests = [ts for ts in self.requests[key] if ts > window_start]
         if len(valid_requests) >= max_requests:
             self.requests[key] = valid_requests
@@ -67,11 +101,47 @@ def extract_cf_ray(request: Request) -> str:
     return request.headers.get("cf-ray", "direct")
 
 
+# ---------------------------------------------------------------- background monitor
+
+def device_is_offline(device: dict, now: float | None = None) -> bool:
+    # Count from server start too, so a restart after downtime doesn't instantly flag every phone
+    now = now or time.time()
+    return now - max(device["last_seen"], SERVER_STARTED_AT) > settings.offline_after_minutes * 60
+
+
+def check_offline_devices() -> None:
+    for device in db.list_devices(settings):
+        if device["offline_alerted"] or not device_is_offline(device):
+            continue
+        db.mark_device_offline_alerted(settings, device["name"])
+        hours = (time.time() - device["last_seen"]) / 3600
+        detail = f"No heartbeat from {device['name']} for {hours:.1f} hours"
+        db.record_log(settings, "WARNING", "Phone offline", detail)
+        broker.publish("device", device_view({**device, "offline_alerted": 1}))
+        send_alert(settings, f"Phone offline: {device['name']}", f"{detail}. SMS from this phone may not be reaching the relay.")
+
+
+async def monitor_loop() -> None:
+    last_purge = 0.0
+    while True:
+        try:
+            await asyncio.to_thread(check_offline_devices)
+            if time.time() - last_purge > PURGE_INTERVAL_SECONDS:
+                removed = await asyncio.to_thread(db.purge_old_data, settings)
+                last_purge = time.time()
+                if removed["messages"]:
+                    db.record_log(settings, "INFO", "Retention cleanup", f"Deleted {removed['messages']} messages older than {settings.retention_days} days")
+        except Exception:  # noqa: BLE001 - keep monitoring even if one pass fails
+            logger.exception("Background monitor pass failed")
+        await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     load_persisted_settings(settings, settings.db_path)
-    init_db(settings)
+    db.init_db(settings)
     logging.getLogger("sms_gateway").setLevel(settings.log_level)
+    broker.bind(asyncio.get_running_loop())
 
     if not settings.api_token:
         logger.warning(
@@ -79,26 +149,94 @@ async def lifespan(app: FastAPI):
             "Please configure an API token in .env or Settings."
         )
     logger.info(
-        "Gateway ready. Public Tunnel Dashboard Access: %s",
+        "Gateway ready. Public Tunnel Dashboard Access: %s%s",
         "ENABLED" if settings.allow_tunnel_dashboard else "DISABLED (protected from public tunnel)",
+        " with Cloudflare Access SSO" if access.access_sso_configured(settings) else "",
     )
+    monitor = asyncio.create_task(monitor_loop())
     yield
+    monitor.cancel()
 
 
 app = FastAPI(title="SMS Ingestion Gateway", lifespan=lifespan)
 
 
-@app.middleware("http")
-async def security_and_limit_middleware(request: Request, call_next):
-    # Enforce request payload size limit for POST requests
-    if request.method == "POST":
-        content_length = request.headers.get("content-length")
-        if content_length and int(content_length) > settings.max_payload_bytes:
-            return JSONResponse(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                content={"detail": f"Payload exceeds maximum allowed size of {settings.max_payload_bytes} bytes."},
-            )
+class PayloadTooLarge(HTTPException):
+    # An HTTPException so FastAPI's body parser re-raises it (as a 413) instead of wrapping it in a 400
+    def __init__(self, limit: int):
+        super().__init__(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Payload exceeds maximum allowed size of {limit} bytes.",
+        )
 
+
+class BodySizeLimitMiddleware:
+    """Reject request bodies over max_payload_bytes, including chunked bodies without Content-Length."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        limit = settings.max_payload_bytes
+        content_length = dict(scope["headers"]).get(b"content-length")
+        if content_length is not None:
+            try:
+                too_large = int(content_length) > limit
+            except ValueError:
+                too_large = True
+            if too_large:
+                await self._reject(send, limit)
+                return
+
+        received = 0
+        response_started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise PayloadTooLarge(limit)
+            return message
+
+        async def tracking_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except PayloadTooLarge:
+            if not response_started:
+                await self._reject(send, limit)
+
+    @staticmethod
+    async def _reject(send, limit: int):
+        response = JSONResponse(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            content={"detail": f"Payload exceeds maximum allowed size of {limit} bytes."},
+        )
+        await response({"type": "http"}, None, send)
+
+
+app.add_middleware(BodySizeLimitMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    # Don't echo request input back: it may contain message content, and values like NaN
+    # are not JSON-serializable (FastAPI's default handler would crash with a 500).
+    errors = [{"loc": list(e.get("loc", ())), "msg": e.get("msg", ""), "type": e.get("type", "")} for e in exc.errors()]
+    return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": errors})
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -107,6 +245,59 @@ async def security_and_limit_middleware(request: Request, call_next):
 
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+# ---------------------------------------------------------------- authentication
+
+def is_tunnel_request(request: Request) -> bool:
+    return bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
+
+
+LAN_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localhost")
+
+
+def is_trusted_lan_host(request: Request) -> bool:
+    """
+    The LAN dashboard needs no login, so guard it against DNS-rebinding: a malicious website
+    can point its own domain at this server, but the browser then sends that domain as Host.
+    """
+    host = (request.headers.get("host") or "").strip().lower()
+    hostname = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
+    if not hostname:
+        return False
+    try:
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        pass
+    if hostname == "localhost" or "." not in hostname or hostname.endswith(LAN_SUFFIXES):
+        return True
+    extra = [h.strip().lower() for h in re.split(r"[,\s]+", settings.dashboard_hosts) if h.strip()]
+    return hostname in extra
+
+
+def enforce_ingestion_rate_limit(request: Request):
+    """Per-IP rate limit, evaluated before authentication so token guessing is throttled as well."""
+    client_ip = extract_client_ip(request)
+    if not rate_limiter.is_allowed(client_ip, settings.rate_limit_per_minute):
+        db.record_log(settings, "WARNING", "Rate limit exceeded", f"IP {client_ip} exceeded {settings.rate_limit_per_minute} req/min on {request.url.path}")
+        logger.warning("Rate limit exceeded for IP %s on %s", client_ip, request.url.path)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please throttle your requests.",
+        )
+
+
+def extract_token(authorization: Optional[str], fallback: Optional[str]) -> Optional[str]:
+    """Read a token from 'Authorization: Bearer <t>', a raw 'Authorization: <t>', or a fallback header."""
+    if authorization and authorization.strip():
+        auth_val = authorization.strip()
+        if auth_val.lower().startswith("bearer "):
+            return auth_val[7:].strip() or None
+        return auth_val
+    if fallback and fallback.strip():
+        return fallback.strip()
+    return None
 
 
 def verify_ingestion_auth(
@@ -118,12 +309,15 @@ def verify_ingestion_auth(
 ):
     """
     Authenticate incoming webhook payloads via:
-    1. Cloudflare Access Service Token headers (if configured)
-    2. Bearer token or X-API-Token header (if SMS_API_TOKEN configured)
+    1. A Cloudflare Access JWT (added by Cloudflare after it validated the phone's service token)
+    2. Cloudflare Access Service Token headers (if configured)
+    3. Bearer token or X-API-Token header (if SMS_API_TOKEN configured)
     """
-    is_external_tunnel = bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
+    is_external_tunnel = is_tunnel_request(request)
 
-    # 1. Cloudflare Access Service Token verification
+    if access.verify_access_jwt(settings, request.headers.get(access.ACCESS_JWT_HEADER)):
+        return
+
     if settings.cf_access_client_id and settings.cf_access_client_secret:
         if (
             cf_access_client_id
@@ -133,29 +327,28 @@ def verify_ingestion_auth(
         ):
             return
 
-    # 2. API Token verification (supports single or multiple comma/newline-separated mobile tokens)
-    valid_tokens = [t.strip() for t in re.split(r"[,;\n]+", settings.api_token) if t.strip()]
+    # API Token verification (supports single or multiple comma/newline-separated mobile tokens)
+    valid_tokens = get_api_tokens(settings.api_token)
     if valid_tokens:
-        token = None
-        if authorization:
-            auth_val = authorization.strip()
-            if auth_val.lower().startswith("bearer "):
-                token = auth_val[7:].strip()
-            else:
-                token = auth_val
-        elif x_api_token:
-            token = x_api_token.strip()
-
+        token = extract_token(authorization, x_api_token)
         if token and any(secrets.compare_digest(token, vt) for vt in valid_tokens):
             return
 
+        logger.warning("Rejected ingestion request from %s: %s token", extract_client_ip(request), "invalid" if token else "missing")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED if not token else status.HTTP_403_FORBIDDEN,
             detail="Missing or invalid authentication token (Bearer token, X-API-Token, or Cloudflare Access credentials)",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # 3. If neither CF Access nor API token is configured on server:
+    # CF Access is configured but credentials did not match, and there are no API tokens to fall back on
+    if settings.cf_access_client_id and settings.cf_access_client_secret:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing or invalid Cloudflare Access credentials",
+        )
+
+    # If neither CF Access nor API token is configured on server:
     if is_external_tunnel:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -163,65 +356,110 @@ def verify_ingestion_auth(
         )
 
 
-def verify_dashboard_access(
-    request: Request,
-    authorization: Annotated[Optional[str], Header()] = None,
-    x_admin_token: Annotated[Optional[str], Header()] = None,
-):
-    """
-    Safeguard dashboard data and settings from public tunnel access.
-    If the request originated via Cloudflare Tunnel (CF-Connecting-IP present),
-    block access unless allow_tunnel_dashboard is True and admin_token matches.
-    """
-    is_external_tunnel = bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
+@dataclass
+class Identity:
+    method: Literal["local", "cloudflare-access", "admin-token", "admin-session"]
+    user: str
 
-    if is_external_tunnel and not settings.allow_tunnel_dashboard:
+
+def auth_options() -> dict:
+    return {"access_sso": access.access_sso_configured(settings), "admin_login": bool(settings.admin_token)}
+
+
+def authenticate_dashboard(request: Request, authorization: Optional[str], x_admin_token: Optional[str]) -> Identity:
+    """
+    LAN requests are trusted (with a Host check). Requests through Cloudflare Tunnel need
+    allow_tunnel_dashboard plus one of: a valid Cloudflare Access JWT (single sign-on, no second
+    password), the admin token, or an admin session cookie. Phone API tokens are never accepted.
+    """
+    if not is_tunnel_request(request):
+        if not is_trusted_lan_host(request):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Untrusted Host header. Use the server's IP address, or add this hostname to SMS_DASHBOARD_HOSTS.",
+            )
+        return Identity("local", "Local network")
+
+    if not settings.allow_tunnel_dashboard:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Dashboard and administrative APIs are blocked via public Cloudflare Tunnel. Access locally or set SMS_ALLOW_TUNNEL_DASHBOARD=true.",
         )
 
-    if is_external_tunnel and settings.admin_token:
-        token = None
-        if authorization:
-            auth_val = authorization.strip()
-            if auth_val.lower().startswith("bearer "):
-                token = auth_val[7:].strip()
-            else:
-                token = auth_val
-        elif x_admin_token:
-            token = x_admin_token.strip()
+    jwt_token = request.headers.get(access.ACCESS_JWT_HEADER) or request.cookies.get(access.ACCESS_JWT_COOKIE)
+    claims = access.verify_access_jwt(settings, jwt_token)
+    if claims:
+        return Identity("cloudflare-access", access.access_identity(claims))
 
-        valid_tokens = [t.strip() for t in re.split(r"[,;\n]+", settings.api_token) if t.strip()]
-        token_match = token and (
-            secrets.compare_digest(token, settings.admin_token)
-            or any(secrets.compare_digest(token, vt) for vt in valid_tokens)
+    if settings.admin_token:
+        token = extract_token(authorization, x_admin_token)
+        if token and secrets.compare_digest(token, settings.admin_token):
+            return Identity("admin-token", "admin")
+        if access.verify_session_cookie(settings.admin_token, request.cookies.get(access.SESSION_COOKIE)):
+            return Identity("admin-session", "admin")
+
+    if not settings.admin_token and not access.access_sso_configured(settings):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Remote dashboard access requires Cloudflare Access SSO (team domain + AUD) or SMS_ADMIN_TOKEN to be configured.",
         )
-        if not token_match:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Unauthorized: Admin token required for external dashboard access",
-            )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={"message": "Sign-in required for remote dashboard access", **auth_options()},
+    )
 
+
+def require_dashboard(
+    request: Request,
+    authorization: Annotated[Optional[str], Header()] = None,
+    x_admin_token: Annotated[Optional[str], Header()] = None,
+) -> Identity:
+    identity = authenticate_dashboard(request, authorization, x_admin_token)
+    # Cookie-based auth (Access / session) needs CSRF protection: a custom header can't be sent
+    # cross-site without a CORS preflight, which this server never approves.
+    if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Missing {CSRF_HEADER} header")
+    return identity
+
+
+def optional_dashboard_identity(request: Request, authorization: Optional[str], x_admin_token: Optional[str]) -> Optional[Identity]:
+    try:
+        return authenticate_dashboard(request, authorization, x_admin_token)
+    except HTTPException:
+        return None
+
+
+DashboardUser = Annotated[Identity, Depends(require_dashboard)]
+
+
+def actor(identity: Identity) -> str:
+    return identity.user if identity.method != "local" else "local network"
+
+
+# ---------------------------------------------------------------- ingestion payloads
 
 class SmsPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     sender: str = Field(..., min_length=1, max_length=64)
-    message: str = Field(..., min_length=1)
+    message: str = Field(..., min_length=1, max_length=20000)
     timestamp: int = Field(..., gt=0)
     device_name: Optional[str] = Field(None, max_length=120)
 
 
 class HeartbeatPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
     type: Literal["heartbeat"] = "heartbeat"
     device_name: str = Field(..., min_length=1, max_length=120)
     device_type: Literal["Android"] = "Android"
     android_version: str = Field(default="Unknown", min_length=1, max_length=120)
     battery_level: int = Field(..., ge=0, le=100)
     is_charging: bool = False
-    charge_type: Literal["AC Wall Charger", "USB", "Wireless", "Unplugged"] | str = "Unplugged"
-    battery_temp_c: float = 0.0
-    network_connection_mode: Literal["Wi-Fi", "Cellular", "Ethernet", "Disconnected"] | str = "Wi-Fi"
-    signal_status: Literal["Connected", "No Signal"] | str = "Connected"
+    charge_type: str = Field(default="Unplugged", max_length=40)
+    battery_temp_c: float = Field(default=0.0, ge=-100, le=200)
+    network_connection_mode: str = Field(default="Wi-Fi", max_length=40)
+    signal_status: str = Field(default="Connected", max_length=40)
     uptime_hours: float = Field(default=0.0, ge=0)
     free_storage_gb: float = Field(default=0.0, ge=0)
     service_enabled: bool = True
@@ -232,20 +470,51 @@ class HeartbeatPayload(BaseModel):
     timestamp: int = Field(..., gt=0)
 
 
-# Multi-device heartbeat registry: device_name -> {payload, client_ip, cf_ray, last_seen}
-devices_heartbeats: dict[str, dict] = {}
+def _ingest_payload_kind(value) -> str:
+    kind = value.get("type") if isinstance(value, dict) else getattr(value, "type", None)
+    return "heartbeat" if kind == "heartbeat" else "sms"
 
 
-def process_heartbeat(payload: HeartbeatPayload, request: Request) -> dict[str, str]:
+# The companion app posts both SMS and heartbeats to the same URL; route on "type"
+# so validation errors describe the payload that was actually sent.
+IngestPayload = Annotated[
+    Union[Annotated[HeartbeatPayload, Tag("heartbeat")], Annotated[SmsPayload, Tag("sms")]],
+    Discriminator(_ingest_payload_kind),
+]
+
+
+# ---------------------------------------------------------------- devices
+
+def device_view(device: dict) -> dict:
+    payload = device["payload"]
+    now = time.time()
+    if device_is_offline(device, now):
+        state = "offline"
+    elif payload.get("signal_status") == "Connected" and payload.get("service_enabled", True):
+        state = "healthy"
+    else:
+        state = "degraded"
+    return {
+        **payload,
+        "device_name": device["name"],
+        "status": state,
+        "client_ip": device["client_ip"],
+        "cf_ray": device["cf_ray"],
+        "first_seen": device["first_seen"],
+        "last_seen": device["last_seen"],
+        "last_seen_seconds_ago": round(now - device["last_seen"], 1),
+    }
+
+
+def process_heartbeat(payload: HeartbeatPayload, request: Request, background_tasks: BackgroundTasks) -> dict[str, str]:
     client_ip = extract_client_ip(request)
     cf_ray = extract_cf_ray(request)
 
-    devices_heartbeats[payload.device_name] = {
-        "payload": payload,
-        "client_ip": client_ip,
-        "cf_ray": cf_ray,
-        "last_seen": time.time(),
-    }
+    known = {d["name"]: d for d in db.list_devices(settings)}
+    if payload.device_name not in known and len(known) >= MAX_TRACKED_DEVICES:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Too many devices registered; remove one in the dashboard.")
+
+    was_offline = db.upsert_device(settings, payload.device_name, payload.model_dump(), client_ip, cf_ray)
 
     charging_info = f", {payload.charge_type}" if payload.is_charging else " (Unplugged)"
     service_status = "ACTIVE" if payload.service_enabled else "PAUSED"
@@ -257,47 +526,43 @@ def process_heartbeat(payload: HeartbeatPayload, request: Request) -> dict[str, 
         f"Forwarded: {payload.total_forwarded}/{payload.total_received} (Failed: {payload.total_failed}) | "
         f"Latency: {payload.latency_ms}ms"
     )
-    record_log(settings, "INFO", "Heartbeat received", log_detail)
+    db.record_log(settings, "INFO", "Heartbeat received", log_detail)
     logger.info(
         "Received heartbeat from %s [%s] (%s, Ray: %s) with %s%% battery (%s, %s°C, %sms)",
-        payload.device_name,
-        payload.android_version,
-        client_ip,
-        cf_ray,
-        payload.battery_level,
-        payload.charge_type,
-        payload.battery_temp_c,
-        payload.latency_ms,
+        payload.device_name, payload.android_version, client_ip, cf_ray,
+        payload.battery_level, payload.charge_type, payload.battery_temp_c, payload.latency_ms,
     )
+
+    device = next((d for d in db.list_devices(settings) if d["name"] == payload.device_name), None)
+    if device:
+        broker.publish("device", device_view(device))
+    if was_offline:
+        db.record_log(settings, "INFO", "Phone back online", f"{payload.device_name} is sending heartbeats again")
+        background_tasks.add_task(
+            send_alert, settings, f"Phone back online: {payload.device_name}",
+            f"{payload.device_name} is sending heartbeats again (battery {payload.battery_level}%).",
+        )
     return {"status": "success"}
 
 
-@app.post("/api/sms", status_code=status.HTTP_201_CREATED)
-def receive_sms(
-    payload: HeartbeatPayload | SmsPayload,
-    request: Request,
-    _: Annotated[None, Depends(verify_ingestion_auth)],
-):
+# ---------------------------------------------------------------- ingestion endpoints
+
+@app.post(
+    "/api/sms",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_ingestion_rate_limit), Depends(verify_ingestion_auth)],
+)
+def receive_sms(payload: IngestPayload, request: Request, background_tasks: BackgroundTasks):
+    if isinstance(payload, HeartbeatPayload):
+        return process_heartbeat(payload, request, background_tasks)
+
     client_ip = extract_client_ip(request)
     cf_ray = extract_cf_ray(request)
-
-    # Per-IP rate limiting
-    if not rate_limiter.is_allowed(client_ip, settings.rate_limit_per_minute):
-        record_log(settings, "WARNING", "Rate limit exceeded", f"IP {client_ip} exceeded {settings.rate_limit_per_minute} req/min")
-        logger.warning("Rate limit exceeded for IP %s on /api/sms", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded. Please throttle your requests.",
-        )
-
-    if isinstance(payload, HeartbeatPayload):
-        return process_heartbeat(payload, request)
-
     device_name = payload.device_name or request.headers.get("x-device-name") or request.headers.get("device-name")
     if device_name:
-        device_name = device_name.strip()
+        device_name = device_name.strip()[:120] or None
 
-    record_id = insert_message(
+    record_id = db.insert_message(
         settings,
         payload.sender,
         payload.message,
@@ -305,158 +570,293 @@ def receive_sms(
         client_ip=client_ip,
         device_name=device_name,
     )
-    forwarded = forward_sms(settings, payload.sender, payload.message, device_name=device_name)
     origin_desc = f" on {device_name}" if device_name else ""
-    record_log(settings, "INFO", "SMS received", f"Message #{record_id} from {payload.sender}{origin_desc} via {client_ip} (Ray: {cf_ray})")
-    if settings.forwarding_email and settings.smtp_host:
-        level = "INFO" if forwarded else "ERROR"
-        record_log(settings, level, "Email forwarding", f"Forwarding to {settings.forwarding_email}")
+    db.record_log(settings, "INFO", "SMS received", f"Message #{record_id} from {payload.sender}{origin_desc} via {client_ip} (Ray: {cf_ray})")
     logger.info("Received SMS #%s from %s%s via IP %s (Ray: %s)", record_id, payload.sender, origin_desc, client_ip, cf_ray)
+
+    message = db.get_message(settings, record_id)
+    broker.publish("message", serialize_message({**message, "deliveries": []}))
+    # Forward after responding so slow SMTP/webhooks never make the phone time out and retry (duplicating the SMS)
+    background_tasks.add_task(dispatch_message, settings, message)
     return {"status": "success", "id": record_id}
 
 
-@app.post("/api/heartbeat", status_code=status.HTTP_200_OK)
-def receive_heartbeat_post(
-    payload: HeartbeatPayload,
-    request: Request,
-    _: Annotated[None, Depends(verify_ingestion_auth)],
-):
-    client_ip = extract_client_ip(request)
-    if not rate_limiter.is_allowed(client_ip, settings.rate_limit_per_minute):
-        record_log(settings, "WARNING", "Rate limit exceeded", f"IP {client_ip} exceeded {settings.rate_limit_per_minute} req/min")
-        logger.warning("Rate limit exceeded for IP %s on /api/heartbeat", client_ip)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded. Please throttle your requests.",
-        )
-    return process_heartbeat(payload, request)
+@app.post(
+    "/api/heartbeat",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(enforce_ingestion_rate_limit), Depends(verify_ingestion_auth)],
+)
+def receive_heartbeat_post(payload: HeartbeatPayload, request: Request, background_tasks: BackgroundTasks):
+    return process_heartbeat(payload, request, background_tasks)
 
+
+# ---------------------------------------------------------------- health (public + legacy)
 
 @app.get("/api/health")
 @app.get("/dashboard/api/health")
-def get_health(request: Request, device: Optional[str] = Query(None, description="Specific device name")):
-    if not devices_heartbeats:
-        return {
-            "status": "unknown",
-            "devices_count": 0,
-            "devices": {},
-            "device_name": None,
-            "device_type": None,
-            "android_version": None,
-            "battery_level": None,
-            "is_charging": None,
-            "charge_type": None,
-            "battery_temp_c": None,
-            "network_connection_mode": None,
-            "signal_status": None,
-            "uptime_hours": None,
-            "free_storage_gb": None,
-            "service_enabled": None,
-            "total_received": None,
-            "total_forwarded": None,
-            "total_failed": None,
-            "latency_ms": None,
-            "timestamp": None,
-            "client_ip": None,
-        }
+def get_health(
+    request: Request,
+    device: Optional[str] = Query(None, description="Specific device name"),
+    authorization: Annotated[Optional[str], Header()] = None,
+    x_admin_token: Annotated[Optional[str], Header()] = None,
+):
+    devices = [device_view(d) for d in db.list_devices(settings)]
+    overall = "unknown" if not devices else ("healthy" if all(d["status"] == "healthy" for d in devices) else "degraded")
 
-    all_devices = {}
-    any_healthy = False
-    all_healthy = True
+    if not optional_dashboard_identity(request, authorization, x_admin_token):
+        # Public uptime checks over the tunnel only learn whether the gateway is up, not phone telemetry or IPs
+        return {"status": overall}
 
-    for name, data in devices_heartbeats.items():
-        dev_p = data["payload"]
-        is_healthy = (dev_p.signal_status == "Connected" and dev_p.service_enabled)
-        if is_healthy:
-            any_healthy = True
-        else:
-            all_healthy = False
-
-        all_devices[name] = {
-            "status": "healthy" if is_healthy else "degraded",
-            "client_ip": data["client_ip"],
-            "cf_ray": data["cf_ray"],
-            "last_seen_seconds_ago": round(time.time() - data["last_seen"], 1),
-            **dev_p.model_dump(),
-        }
-
-    overall_status = "healthy" if all_healthy else ("degraded" if any_healthy else "degraded")
-
-    # Select requested device or the most recently seen device
-    selected_name = device if (device and device in devices_heartbeats) else max(
-        devices_heartbeats.keys(), key=lambda k: devices_heartbeats[k]["last_seen"]
-    )
-    selected_data = devices_heartbeats[selected_name]
-    selected_payload = selected_data["payload"]
-
+    if not devices:
+        return {"status": "unknown", "devices_count": 0, "devices": {}}
+    selected = next((d for d in devices if d["device_name"] == device), devices[0])
     return {
-        "status": overall_status,
-        "devices_count": len(devices_heartbeats),
-        "devices": all_devices,
-        "selected_device": selected_name,
-        "client_ip": selected_data["client_ip"],
-        **selected_payload.model_dump(),
+        **selected,
+        "status": overall,
+        "devices_count": len(devices),
+        "devices": {d["device_name"]: d for d in devices},
+        "selected_device": selected["device_name"],
     }
 
 
-@app.get("/api/devices")
-@app.get("/dashboard/api/devices")
-def get_devices():
-    """Return all registered mobile devices and their latest status."""
-    devices_list = []
-    for name, data in devices_heartbeats.items():
-        dev_p = data["payload"]
-        is_healthy = (dev_p.signal_status == "Connected" and dev_p.service_enabled)
-        devices_list.append({
-            "device_name": name,
-            "status": "healthy" if is_healthy else "degraded",
-            "client_ip": data["client_ip"],
-            "last_seen_seconds_ago": round(time.time() - data["last_seen"], 1),
-            **dev_p.model_dump(),
-        })
-    return devices_list
+# ---------------------------------------------------------------- dashboard: session
+
+class LoginPayload(BaseModel):
+    token: str = Field(..., min_length=1, max_length=500)
+
+
+@app.get("/dashboard/api/me")
+def get_me(identity: DashboardUser):
+    return {
+        **asdict(identity),
+        **auth_options(),
+        "can_logout": identity.method in ("admin-session", "cloudflare-access"),
+        "logout_url": "/cdn-cgi/access/logout" if identity.method == "cloudflare-access" else None,
+    }
+
+
+@app.post("/dashboard/api/login")
+def login(payload: LoginPayload, request: Request, response: Response):
+    """Exchange the admin token for an HttpOnly session cookie (used when Cloudflare Access SSO isn't set up)."""
+    if request.headers.get(CSRF_HEADER) != "1":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Missing {CSRF_HEADER} header")
+    client_ip = extract_client_ip(request)
+    if not rate_limiter.is_allowed(f"login:{client_ip}", 10):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many sign-in attempts. Try again in a minute.")
+    if not settings.admin_token or not secrets.compare_digest(payload.token.strip(), settings.admin_token):
+        db.record_log(settings, "WARNING", "Dashboard sign-in failed", f"Invalid admin token from {client_ip}")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"message": "Invalid admin token", **auth_options()})
+    value, max_age = access.create_session_cookie(settings.admin_token)
+    response.set_cookie(
+        access.SESSION_COOKIE, value, max_age=max_age, httponly=True,
+        secure=is_tunnel_request(request), samesite="strict", path="/dashboard",
+    )
+    db.record_log(settings, "INFO", "Dashboard sign-in", f"Admin signed in from {client_ip}")
+    return {"ok": True}
+
+
+@app.post("/dashboard/api/logout")
+def logout(response: Response, identity: DashboardUser):
+    response.delete_cookie(access.SESSION_COOKIE, path="/dashboard")
+    return {"ok": True, "logout_url": "/cdn-cgi/access/logout" if identity.method == "cloudflare-access" else None}
+
+
+@app.get("/dashboard/api/events")
+async def events(request: Request, identity: DashboardUser):
+    """Server-Sent Events stream of new messages, deliveries, device updates and logs."""
+    queue = broker.subscribe()
+
+    async def stream():
+        try:
+            yield "retry: 5000\n\n"
+            yield "event: hello\ndata: {}\n\n"
+            while broker.is_subscribed(queue):
+                if await request.is_disconnected():
+                    break
+                try:
+                    event, payload = await asyncio.wait_for(queue.get(), timeout=SSE_KEEPALIVE_SECONDS)
+                    yield f"event: {event}\ndata: {payload}\n\n"
+                except asyncio.TimeoutError:
+                    # Comment line keeps proxies (Cloudflare closes idle connections at ~100s) from timing out
+                    yield ": keepalive\n\n"
+        finally:
+            broker.unsubscribe(queue)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
+# ---------------------------------------------------------------- dashboard: messages
+
+def serialize_message(message: dict) -> dict:
+    return {**message, "is_read": bool(message.get("is_read")), "otp_code": extract_otp(message["message"])}
 
 
 @app.get("/api/messages")
 @app.get("/dashboard/api/messages")
 def get_messages(
-    _: Annotated[None, Depends(verify_dashboard_access)],
-    q: Optional[str] = Query(None, description="Search query"),
+    _: DashboardUser,
+    q: Optional[str] = Query(None, max_length=200, description="Search query"),
+    device: Optional[str] = Query(None, max_length=120),
+    sender: Optional[str] = Query(None, max_length=64),
+    unread: bool = False,
+    before_id: Optional[int] = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=200),
 ):
-    return find_messages(settings, q, limit)
+    return [serialize_message(m) for m in db.find_messages(settings, q, limit, device, sender, unread, before_id)]
 
+
+@app.get("/dashboard/api/conversations")
+def get_conversations(
+    _: DashboardUser,
+    device: Optional[str] = Query(None, max_length=120),
+    q: Optional[str] = Query(None, max_length=200),
+):
+    conversations = db.find_conversations(settings, device, q)
+    for c in conversations:
+        c["last_otp"] = extract_otp(c["last_message"] or "")
+    return conversations
+
+
+class BulkMessageAction(BaseModel):
+    action: Literal["read", "unread", "delete"]
+    ids: list[int] = Field(default_factory=list, max_length=1000)
+    sender: Optional[str] = Field(None, max_length=64)
+    all: bool = False
+
+
+@app.post("/dashboard/api/messages/bulk")
+def bulk_messages(payload: BulkMessageAction, identity: DashboardUser):
+    if not payload.ids and not payload.sender and not payload.all:
+        raise HTTPException(status_code=400, detail="Specify ids, sender, or all")
+    if payload.action == "delete" and payload.all:
+        raise HTTPException(status_code=400, detail="Deleting every message at once is not supported; use retention settings")
+    count = db.update_messages(settings, payload.action, payload.ids or None, payload.sender, payload.all)
+    if payload.action == "delete":
+        target = f"conversation {payload.sender}" if payload.sender else f"{count} message(s)"
+        db.record_log(settings, "INFO", "Messages deleted", f"Deleted {target} ({count} total) by {actor(identity)}")
+    broker.publish("messages_changed", {"action": payload.action, "count": count})
+    return {"updated": count}
+
+
+@app.post("/dashboard/api/messages/{message_id}/resend")
+def resend_message(message_id: int, background_tasks: BackgroundTasks, identity: DashboardUser):
+    message = db.get_message(settings, message_id)
+    if not message:
+        raise HTTPException(status_code=404, detail="Message not found")
+    db.record_log(settings, "INFO", "Resend requested", f"Message #{message_id} by {actor(identity)}")
+    background_tasks.add_task(dispatch_message, settings, message)
+    return {"queued": True}
+
+
+def _csv_safe(value: Any) -> Any:
+    # Neutralize spreadsheet formula injection (cells starting with = + - @)
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
+@app.get("/dashboard/api/messages/export.csv")
+def export_messages(
+    identity: DashboardUser,
+    q: Optional[str] = Query(None, max_length=200),
+    device: Optional[str] = Query(None, max_length=120),
+    sender: Optional[str] = Query(None, max_length=64),
+):
+    rows = db.iter_messages_for_export(settings, q, device, sender)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["id", "received_at", "sender", "device_name", "message", "otp_code", "client_ip", "is_read"])
+    for m in rows:
+        writer.writerow([_csv_safe(v) for v in (
+            m["id"], m["received_at"], m["sender"], m["device_name"] or "", m["message"],
+            extract_otp(m["message"]) or "", m["client_ip"] or "", int(bool(m["is_read"])),
+        )])
+    db.record_log(settings, "INFO", "Messages exported", f"{len(rows)} message(s) exported as CSV by {actor(identity)}")
+    filename = f"sms-export-{time.strftime('%Y%m%d-%H%M%S')}.csv"
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
+
+
+@app.get("/dashboard/api/stats")
+def get_stats(_: DashboardUser, tz_offset: int = Query(0, ge=-900, le=900, description="Minutes east of UTC")):
+    stats = db.message_stats(settings, tz_offset)
+    devices = [device_view(d) for d in db.list_devices(settings)]
+    stats["devices"] = {
+        "total": len(devices),
+        "healthy": sum(d["status"] == "healthy" for d in devices),
+        "degraded": sum(d["status"] == "degraded" for d in devices),
+        "offline": sum(d["status"] == "offline" for d in devices),
+    }
+    return stats
+
+
+# ---------------------------------------------------------------- dashboard: devices
+
+@app.get("/api/devices")
+@app.get("/dashboard/api/devices")
+def get_devices(_: DashboardUser):
+    """Return all registered mobile devices and their latest status."""
+    return [device_view(d) for d in db.list_devices(settings)]
+
+
+@app.get("/dashboard/api/device-history")
+def get_device_history(
+    _: DashboardUser,
+    device: str = Query(..., max_length=120),
+    hours: int = Query(72, ge=1, le=24 * 30),
+):
+    return db.device_history(settings, device, hours)
+
+
+@app.delete("/dashboard/api/devices")
+def remove_device(identity: DashboardUser, device: str = Query(..., max_length=120)):
+    if not db.delete_device(settings, device):
+        raise HTTPException(status_code=404, detail="Device not found")
+    db.record_log(settings, "INFO", "Device removed", f"{device} removed by {actor(identity)}")
+    broker.publish("device_removed", {"device_name": device})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- dashboard: logs & settings
 
 @app.get("/api/logs")
 @app.get("/dashboard/api/logs")
 def get_logs(
-    _: Annotated[None, Depends(verify_dashboard_access)],
+    _: DashboardUser,
     limit: int = Query(100, ge=1, le=500),
+    level: Optional[Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]] = None,
+    q: Optional[str] = Query(None, max_length=200),
 ):
-    return find_logs(settings, limit)
+    return db.find_logs(settings, limit, level, q)
 
 
 @app.get("/api/settings")
 @app.get("/dashboard/api/settings")
-def get_settings(_: Annotated[None, Depends(verify_dashboard_access)]):
+def get_settings(_: DashboardUser):
     return public_settings(settings)
 
 
 @app.put("/api/settings")
 @app.put("/dashboard/api/settings")
-def update_settings(
-    update: SettingsUpdate,
-    _: Annotated[None, Depends(verify_dashboard_access)],
-):
+def update_settings(update: SettingsUpdate, identity: DashboardUser):
     if not update.api_token:
         update.api_token = settings.api_token
     if not update.admin_token:
         update.admin_token = settings.admin_token
+    if not update.cf_access_client_secret:
+        update.cf_access_client_secret = settings.cf_access_client_secret
     if not update.smtp_password:
         update.smtp_password = settings.smtp_password
     save_settings(settings, update)
-    init_db(settings)
-    record_log(settings, "INFO", "Configuration updated", "Settings changed from the web UI")
+    db.init_db(settings)
+    db.record_log(settings, "INFO", "Configuration updated", f"Settings changed by {actor(identity)}")
     return public_settings(settings)
 
 
@@ -472,10 +872,7 @@ class EmailTestPayload(BaseModel):
 
 @app.post("/api/email/test")
 @app.post("/dashboard/api/email/test")
-def test_email(
-    payload: EmailTestPayload,
-    _: Annotated[None, Depends(verify_dashboard_access)],
-):
+def test_email(payload: EmailTestPayload, _: DashboardUser):
     success, message = send_test_email(
         settings=settings,
         override_forwarding_email=payload.forwarding_email,
@@ -487,35 +884,259 @@ def test_email(
         override_smtp_use_tls=payload.smtp_use_tls,
     )
     level = "INFO" if success else "WARNING"
-    record_log(settings, level, "Email test attempt", message)
+    db.record_log(settings, level, "Email test attempt", message)
     if not success:
         return JSONResponse(status_code=400, content={"success": False, "message": message})
     return {"success": True, "message": message}
 
 
+# ---------------------------------------------------------------- dashboard: channels
+
+class ChannelIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    type: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+    is_default: bool = True
+    alerts: bool = True
+
+
+class ChannelTest(ChannelIn):
+    id: Optional[int] = None
+
+
+def public_channel(channel: dict) -> dict:
+    return {**channel, "builtin": False, "config": masked_config(channel["type"], channel["config"])}
+
+
+def merged_channel_config(data: ChannelIn, existing: Optional[dict]) -> dict:
+    config = dict(data.config)
+    # Blank secret fields mean "keep the stored value" (secrets are never sent to the browser)
+    if existing and existing["type"] == data.type:
+        for key in secret_keys(data.type):
+            if not str(config.get(key) or "").strip():
+                config[key] = existing["config"].get(key, "")
+    try:
+        return validate_config(data.type, config)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.get("/dashboard/api/channel-types")
+def get_channel_types(_: DashboardUser):
+    return CHANNEL_TYPES
+
+
+@app.get("/dashboard/api/channels")
+def get_channels(_: DashboardUser):
+    builtin = builtin_email_channel(settings)
+    builtin["configured"] = builtin["enabled"]
+    return [builtin] + [public_channel(c) for c in db.list_channels(settings)]
+
+
+@app.post("/dashboard/api/channels", status_code=201)
+def create_channel(data: ChannelIn, identity: DashboardUser):
+    config = merged_channel_config(data, None)
+    channel_id = db.save_channel(settings, {**data.model_dump(), "config": config})
+    db.record_log(settings, "INFO", "Channel added", f"{CHANNEL_TYPES[data.type]['label']} channel \"{data.name}\" added by {actor(identity)}")
+    return public_channel(db.get_channel(settings, channel_id))
+
+
+@app.put("/dashboard/api/channels/{channel_id}")
+def update_channel(channel_id: int, data: ChannelIn, identity: DashboardUser):
+    existing = db.get_channel(settings, channel_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Channel not found")
+    config = merged_channel_config(data, existing)
+    db.save_channel(settings, {**data.model_dump(), "config": config}, channel_id)
+    db.record_log(settings, "INFO", "Channel updated", f"Channel \"{data.name}\" updated by {actor(identity)}")
+    return public_channel(db.get_channel(settings, channel_id))
+
+
+@app.delete("/dashboard/api/channels/{channel_id}")
+def remove_channel(channel_id: int, identity: DashboardUser):
+    existing = db.get_channel(settings, channel_id)
+    if not existing or not db.delete_channel(settings, channel_id):
+        raise HTTPException(status_code=404, detail="Channel not found")
+    db.record_log(settings, "INFO", "Channel removed", f"Channel \"{existing['name']}\" removed by {actor(identity)}")
+    return {"ok": True}
+
+
+@app.post("/dashboard/api/channels/test")
+def test_channel(data: ChannelTest, identity: DashboardUser):
+    """Send a test notification using the submitted (possibly unsaved) channel settings."""
+    existing = db.get_channel(settings, data.id) if data.id else None
+    config = merged_channel_config(data, existing)
+    notification = Notification(
+        title="SMS Relay test notification",
+        body="If you can read this, the channel is configured correctly.",
+        sender="SMS Relay",
+        otp="123456",
+        kind="test",
+    )
+    ok, error = send_to_channel(settings, {"type": data.type, "config": config, "name": data.name}, notification)
+    db.record_log(settings, "INFO" if ok else "WARNING", "Channel test", f"\"{data.name}\" ({data.type}): {'sent' if ok else error}")
+    if not ok:
+        return JSONResponse(status_code=400, content={"success": False, "message": error})
+    return {"success": True, "message": f"Test notification sent via {data.name}."}
+
+
+@app.post("/dashboard/api/channels/email/test")
+def test_builtin_email(_: DashboardUser):
+    success, message = send_test_email(settings=settings)
+    db.record_log(settings, "INFO" if success else "WARNING", "Email test attempt", message)
+    if not success:
+        return JSONResponse(status_code=400, content={"success": False, "message": message})
+    return {"success": True, "message": message}
+
+
+# ---------------------------------------------------------------- dashboard: rules
+
+class RuleIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    enabled: bool = True
+    match_sender: str = Field("", max_length=500)
+    match_body: str = Field("", max_length=500)
+    match_device: str = Field("", max_length=500)
+    otp_only: bool = False
+    action: Literal["forward", "drop"] = "forward"
+    channel_ids: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("match_sender", "match_body", "match_device")
+    @classmethod
+    def check_regex(cls, value: str) -> str:
+        for pattern in re.split(r"[,\n]+", value):
+            pattern = pattern.strip()
+            if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
+                try:
+                    re.compile(pattern[1:-1])
+                except re.error as error:
+                    raise ValueError(f"Invalid regular expression {pattern}: {error}") from error
+        return value.strip()
+
+
+class ReorderPayload(BaseModel):
+    ids: list[int] = Field(..., max_length=500)
+
+
+class PreviewPayload(BaseModel):
+    sender: str = Field(..., min_length=1, max_length=64)
+    message: str = Field(..., min_length=1, max_length=5000)
+    device_name: Optional[str] = Field(None, max_length=120)
+
+
+def validate_rule_channels(data: RuleIn) -> None:
+    if data.action == "forward" and not data.channel_ids:
+        raise HTTPException(status_code=422, detail="Choose at least one channel, or use the 'archive only' action")
+    known = {BUILTIN_EMAIL_ID} | {str(c["id"]) for c in db.list_channels(settings)}
+    unknown = [c for c in data.channel_ids if c not in known]
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown channel(s): {', '.join(unknown)}")
+
+
+@app.get("/dashboard/api/rules")
+def get_rules(_: DashboardUser):
+    return db.list_rules(settings)
+
+
+@app.post("/dashboard/api/rules", status_code=201)
+def create_rule(data: RuleIn, identity: DashboardUser):
+    validate_rule_channels(data)
+    rule_id = db.save_rule(settings, data.model_dump())
+    db.record_log(settings, "INFO", "Rule added", f"Rule \"{data.name}\" added by {actor(identity)}")
+    return next(r for r in db.list_rules(settings) if r["id"] == rule_id)
+
+
+@app.put("/dashboard/api/rules/{rule_id}")
+def update_rule(rule_id: int, data: RuleIn, identity: DashboardUser):
+    if not any(r["id"] == rule_id for r in db.list_rules(settings)):
+        raise HTTPException(status_code=404, detail="Rule not found")
+    validate_rule_channels(data)
+    db.save_rule(settings, data.model_dump(), rule_id)
+    db.record_log(settings, "INFO", "Rule updated", f"Rule \"{data.name}\" updated by {actor(identity)}")
+    return next(r for r in db.list_rules(settings) if r["id"] == rule_id)
+
+
+@app.delete("/dashboard/api/rules/{rule_id}")
+def remove_rule(rule_id: int, identity: DashboardUser):
+    if not db.delete_rule(settings, rule_id):
+        raise HTTPException(status_code=404, detail="Rule not found")
+    db.record_log(settings, "INFO", "Rule removed", f"Rule #{rule_id} removed by {actor(identity)}")
+    return {"ok": True}
+
+
+@app.post("/dashboard/api/rules/reorder")
+def reorder_rules(payload: ReorderPayload, _: DashboardUser):
+    db.reorder_rules(settings, payload.ids)
+    return db.list_rules(settings)
+
+
+@app.post("/dashboard/api/rules/preview")
+def preview_rules(payload: PreviewPayload, _: DashboardUser):
+    """Show which rule and channels a hypothetical SMS would be routed to."""
+    decision = resolve_destinations(settings, payload.sender, payload.message, payload.device_name)
+    names = {BUILTIN_EMAIL_ID: builtin_email_channel(settings)["name"]}
+    names.update({str(c["id"]): c["name"] for c in db.list_channels(settings)})
+    return {**decision, "channels": [names.get(c, c) for c in decision["channel_ids"]]}
+
+
+# ---------------------------------------------------------------- pages
+
+def require_dashboard_page(request: Request) -> None:
+    if is_tunnel_request(request):
+        if not settings.allow_tunnel_dashboard:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Dashboard is restricted to local network access. To enable via tunnel, set SMS_ALLOW_TUNNEL_DASHBOARD=true.",
+            )
+    elif not is_trusted_lan_host(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Untrusted Host header. Use the server's IP address, or add this hostname to SMS_DASHBOARD_HOSTS.",
+        )
+
 
 @app.get("/")
 def index(request: Request):
-    return RedirectResponse(url="/dashboard", status_code=307)
+    return RedirectResponse(url="/dashboard/", status_code=307)
 
 
-@app.get("/dashboard", response_class=FileResponse)
+@app.get("/dashboard")
+def dashboard_redirect():
+    return RedirectResponse(url="/dashboard/", status_code=307)
+
+
 @app.get("/dashboard/", response_class=FileResponse)
 def dashboard_view(request: Request):
-    is_external_tunnel = bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
-    if is_external_tunnel and not settings.allow_tunnel_dashboard:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Dashboard is restricted to local network access. To enable via tunnel, set SMS_ALLOW_TUNNEL_DASHBOARD=true.",
-        )
+    require_dashboard_page(request)
     return FileResponse(
         "static/index.html",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache", "Expires": "0"},
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "Content-Security-Policy": DASHBOARD_CSP,
+        },
     )
 
+
+@app.get("/dashboard/manifest.webmanifest")
+def manifest(request: Request):
+    require_dashboard_page(request)
+    return FileResponse("static/manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/dashboard/sw.js")
+def service_worker(request: Request):
+    require_dashboard_page(request)
+    return FileResponse(
+        "static/sw.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/dashboard/"},
+    )
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host=settings.host, port=settings.port, reload=False)
+    uvicorn.run("main:app", host=settings.host, port=settings.port, reload=False, timeout_graceful_shutdown=5)

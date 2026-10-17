@@ -17,6 +17,12 @@ ingress:
     path: ^/api/health$
     service: http://127.0.0.1:8000
 
+  # 2b. Optional: the dashboard, ONLY when it's protected by a Cloudflare Access application
+  #     (see README "Remote dashboard with Cloudflare Access") and SMS_ALLOW_TUNNEL_DASHBOARD=true
+  # - hostname: sms.yourdomain.com
+  #   path: ^/(dashboard|static)(/.*)?$
+  #   service: http://127.0.0.1:8000
+
   # 3. Block all other paths (dashboard, settings, logs, static assets)
   # This guarantees your private SMS messages & control panel stay private!
   - hostname: sms.yourdomain.com
