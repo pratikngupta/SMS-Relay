@@ -9,9 +9,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def normalize_team_domain(value) -> str:
-    """Accept "team.cloudflareaccess.com", "https://team.cloudflareaccess.com/" etc."""
+    """Accept "team.cloudflareaccess.com", "https://team.cloudflareaccess.com/" etc. Cloudflare
+    Access tokens are always issued from <team>.cloudflareaccess.com, so anything else is rejected
+    up front — this also stops the JWKS fetch (PyJWKClient) from reaching an attacker domain."""
     value = re.sub(r"^https?://", "", str(value or "").strip(), flags=re.I)
-    return value.split("/")[0]
+    domain = value.split("/")[0].lower()
+    if domain and not (domain == "cloudflareaccess.com" or domain.endswith(".cloudflareaccess.com")):
+        raise ValueError("Cloudflare Access team domain must end with cloudflareaccess.com")
+    return domain
 
 
 class Settings(BaseSettings):
@@ -43,6 +48,7 @@ class Settings(BaseSettings):
     log_retention_days: int = Field(default=30, ge=1, le=3650)
     offline_after_minutes: int = Field(default=300, ge=5, le=10080)
     notify_device_offline: bool = True
+    allow_lan_outbound: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", env_prefix="SMS_", extra="ignore")
 
@@ -80,6 +86,7 @@ class SettingsUpdate(BaseModel):
     log_retention_days: int = Field(default=30, ge=1, le=3650)
     offline_after_minutes: int = Field(default=300, ge=5, le=10080)
     notify_device_offline: bool = True
+    allow_lan_outbound: bool = False
 
     @field_validator("forwarding_email", mode="before")
     @classmethod

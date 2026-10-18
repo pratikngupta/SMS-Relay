@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import io
+import socket
 import ipaddress
 import logging
 import re
@@ -27,6 +28,7 @@ from app.routing import (
     BUILTIN_EMAIL_ID,
     builtin_email_channel,
     dispatch_message,
+    is_catastrophic_pattern,
     resolve_destinations,
     send_alert,
     send_to_channel,
@@ -44,6 +46,7 @@ SERVER_STARTED_AT = time.time()
 MAX_TRACKED_DEVICES = 50
 MONITOR_INTERVAL_SECONDS = 60
 PURGE_INTERVAL_SECONDS = 3600
+MAX_BULK_DELETE_ROWS = 1000
 SSE_KEEPALIVE_SECONDS = 20
 CSRF_HEADER = "x-sms-relay"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -80,20 +83,46 @@ class InMemoryRateLimiter:
 rate_limiter = InMemoryRateLimiter()
 
 
+# Cloudflare anycast ranges: the relay's direct TCP peer when traffic arrives via the tunnel.
+# Trust the CF client-IP headers only when the connection really came from Cloudflare, so an
+# attacker cannot spoof X-Forwarded-For / cf-connecting-ip to reset the per-IP rate limit.
+# Keep this list current (see https://www.cloudflare.com/ips/).
+CLOUDFLARE_IP_RANGES = [
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+        "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+        "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+        "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+        "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32",
+        "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
+    )
+]
+
+
+def _trust_cf_client_ip(peer: str | None) -> bool:
+    """The CF client-IP headers are only meaningful when the connection reached the relay through
+    Cloudflare (an anycast peer) or a local tunnel sidecar such as cloudflared (a loopback peer).
+    A direct LAN/internet client can forge them, so we ignore the header and use the TCP source."""
+    if not peer:
+        return False
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return address.is_loopback or any(address in network for network in CLOUDFLARE_IP_RANGES)
+
+
 def extract_client_ip(request: Request) -> str:
-    """Extract real client IP prioritizing Cloudflare headers."""
-    cf_ip = request.headers.get("cf-connecting-ip")
-    if cf_ip:
-        return cf_ip.strip()
-    true_client_ip = request.headers.get("true-client-ip")
-    if true_client_ip:
-        return true_client_ip.strip()
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "127.0.0.1"
+    """Real client IP: Cloudflare's header when the direct peer is Cloudflare or a local tunnel
+    sidecar, otherwise the (unspoofable) TCP source address. X-Forwarded-For is never read."""
+    peer = request.client.host if request.client else None
+    if _trust_cf_client_ip(peer):
+        for header in ("cf-connecting-ip", "true-client-ip"):
+            value = request.headers.get(header)
+            if value:
+                return value.split(",")[0].strip()
+    return peer or "127.0.0.1"
 
 
 def extract_cf_ray(request: Request) -> str:
@@ -253,24 +282,61 @@ def is_tunnel_request(request: Request) -> bool:
     return bool(request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"))
 
 
-LAN_SUFFIXES = (".local", ".lan", ".home.arpa", ".internal", ".localhost")
+def _is_local_address(ip: str) -> bool:
+    """True for loopback, private (LAN) and link-local addresses — the places a browser on this
+    network is allowed to reach the login-free dashboard from."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
+def _local_host_allowlist() -> set[str]:
+    """Hostnames that always map to this machine: localhost, the machine's own name (and its
+    .local mDNS name) and its local interface IPs. Anything else must be added explicitly.
+    Deliberately does NOT trust arbitrary *.local / *.lan / bare hostnames — that is what lets a
+    DNS-rebinding attack hand a foreign domain to the dashboard."""
+    names = {"localhost", "127.0.0.1", "::1"}
+    host = ""
+    try:
+        host = socket.gethostname().lower()
+    except OSError:
+        host = ""
+    if host:
+        names.add(host)
+        names.add(f"{host}.local")
+        try:
+            for family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(host, None):
+                if family in (socket.AF_INET, socket.AF_INET6):
+                    names.add(sockaddr[0].strip("[]"))
+        except OSError:
+            pass
+    return names
+
+
+_LOCAL_HOST_ALLOWLIST = _local_host_allowlist()
 
 
 def is_trusted_lan_host(request: Request) -> bool:
     """
-    The LAN dashboard needs no login, so guard it against DNS-rebinding: a malicious website
-    can point its own domain at this server, but the browser then sends that domain as Host.
+    The LAN dashboard needs no login, so guard it against DNS-rebinding and internet access:
+    the connection must come from a local address, and the Host must be this machine's own
+    name/IP (or an explicitly configured one) — never an arbitrary *.local / *.lan name.
     """
+    peer = request.client.host if request.client else None
+    if not peer or not _is_local_address(peer):
+        return False
     host = (request.headers.get("host") or "").strip().lower()
     hostname = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
     if not hostname:
         return False
     try:
         ipaddress.ip_address(hostname)
-        return True
+        return _is_local_address(hostname)  # an IP Host is trusted only if it is itself local
     except ValueError:
         pass
-    if hostname == "localhost" or "." not in hostname or hostname.endswith(LAN_SUFFIXES):
+    if hostname in _LOCAL_HOST_ALLOWLIST:
         return True
     extra = [h.strip().lower() for h in re.split(r"[,\s]+", settings.dashboard_hosts) if h.strip()]
     return hostname in extra
@@ -739,10 +805,17 @@ def bulk_messages(payload: BulkMessageAction, identity: DashboardUser):
         raise HTTPException(status_code=400, detail="Specify ids, sender, or all")
     if payload.action == "delete" and payload.all:
         raise HTTPException(status_code=400, detail="Deleting every message at once is not supported; use retention settings")
-    count = db.update_messages(settings, payload.action, payload.ids or None, payload.sender, payload.all)
     if payload.action == "delete":
+        # A sender match can span every message from that sender, so cap what one request may delete
+        if payload.ids:
+            count = db.update_messages(settings, "delete", payload.ids)
+        else:
+            count = db.update_messages(settings, "delete", None, payload.sender, max_rows=MAX_BULK_DELETE_ROWS)
         target = f"conversation {payload.sender}" if payload.sender else f"{count} message(s)"
-        db.record_log(settings, "INFO", "Messages deleted", f"Deleted {target} ({count} total) by {actor(identity)}")
+        capped = f" (capped at {MAX_BULK_DELETE_ROWS}; the rest remain)" if payload.sender and count >= MAX_BULK_DELETE_ROWS else ""
+        db.record_log(settings, "INFO", "Messages deleted", f"Deleted {target} ({count} total){capped} by {actor(identity)}")
+    else:
+        count = db.update_messages(settings, payload.action, payload.ids or None, payload.sender, payload.all)
     broker.publish("messages_changed", {"action": payload.action, "count": count})
     return {"updated": count}
 
@@ -1013,8 +1086,11 @@ class RuleIn(BaseModel):
         for pattern in re.split(r"[,\n]+", value):
             pattern = pattern.strip()
             if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
+                inner = pattern[1:-1]
+                if is_catastrophic_pattern(inner):
+                    raise ValueError(f"Unsafe regular expression {pattern}: a repeated group with a quantifier can hang on long messages")
                 try:
-                    re.compile(pattern[1:-1])
+                    re.compile(inner)
                 except re.error as error:
                     raise ValueError(f"Invalid regular expression {pattern}: {error}") from error
         return value.strip()
@@ -1144,4 +1220,4 @@ def service_worker(request: Request):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host=settings.host, port=settings.port, reload=False, timeout_graceful_shutdown=5)
+    uvicorn.run("main:app", host=settings.host, port=settings.port, reload=False, timeout_graceful_shutdown=5, proxy_headers=False)

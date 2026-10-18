@@ -1,0 +1,75 @@
+{
+	"audits": [
+		{
+			"audit_id": "2026-10-18T14:48:54.382Z",
+			"mode": "balanced",
+			"started_at": "2026-10-18T14:48:54.382Z",
+			"completed_at": "2026-10-18T15:11:12.739Z",
+			"status": "complete",
+			"phases": {
+				"L1": {
+					"status": "complete",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-18T14:48:54.396Z",
+					"completed_at": "2026-10-18T14:55:06.667Z"
+				},
+				"L2": {
+					"status": "complete",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-18T14:55:06.667Z",
+					"completed_at": "2026-10-18T14:58:00.293Z"
+				},
+				"L3": {
+					"status": "complete",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-18T14:58:00.295Z",
+					"completed_at": "2026-10-18T15:04:37.090Z"
+				},
+				"L4": {
+					"status": "complete",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-18T14:58:00.314Z",
+					"completed_at": "2026-10-18T15:03:46.253Z"
+				},
+				"L5": {
+					"status": "complete",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-18T15:04:37.091Z",
+					"completed_at": "2026-10-18T15:09:38.567Z"
+				},
+				"L6": {
+					"status": "skipped",
+					"started_at": "2026-10-18T15:09:38.568Z",
+					"completed_at": "2026-10-18T15:09:38.568Z"
+				},
+				"L6b": {
+					"status": "skipped",
+					"started_at": "2026-10-18T15:09:38.569Z",
+					"completed_at": "2026-10-18T15:09:38.569Z"
+				},
+				"L6c": {
+					"status": "complete",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-18T15:09:38.569Z",
+					"completed_at": "2026-10-18T15:11:12.730Z"
+				},
+				"L7": {
+					"status": "complete",
+					"started_at": "2026-10-18T15:11:12.732Z",
+					"completed_at": "2026-10-18T15:11:12.738Z"
+				}
+			},
+			"agent_sdk": "pi",
+			"commit": "58780a07dedb73ca78dca0da83d2dd4f5f80a5dc",
+			"branch": "main",
+			"repository": "pratikngupta/SMS-Relay",
+			"history_available": true
+		}
+	]
+}

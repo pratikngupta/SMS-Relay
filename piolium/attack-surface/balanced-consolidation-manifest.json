@@ -1,0 +1,75 @@
+{
+	"generated_at": "2026-10-18T15:09:38.568Z",
+	"source_prefixes": [
+		"p8-"
+	],
+	"promoted": [],
+	"dropped": [
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-001-rate-limit-bypass-header-spoofing.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-002-ssrf-webhook-channel-url.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-003-dns-rebinding-lan-host-bypass.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-004-ssrf-ntfy-server-url.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-005-pyjwt-ssrf-jwks.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-006-channel-test-immediate-ssrf.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-007-service-token-dashboard-check.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-008-regex-redos-stored-pattern.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-009-sms-body-exfiltration-plaintext.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-010-session-no-ip-binding.md",
+			"reason": "below severity threshold (low/info)"
+		},
+		{
+			"original_id": "p8",
+			"severity": "info",
+			"source_path": "/Users/pratik/Developer/sms relay/piolium/findings-draft/p8-011-bulk-delete-no-limit.md",
+			"reason": "below severity threshold (low/info)"
+		}
+	]
+}

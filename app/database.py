@@ -275,7 +275,7 @@ def find_conversations(settings: Settings, device: str | None = None, query: str
     return conversations
 
 
-def update_messages(settings: Settings, action: str, ids: list[int] | None = None, sender: str | None = None, all_messages: bool = False) -> int:
+def update_messages(settings: Settings, action: str, ids: list[int] | None = None, sender: str | None = None, all_messages: bool = False, max_rows: int | None = None) -> int:
     if ids:
         placeholders = ",".join("?" * len(ids))
         where, params = f" WHERE id IN ({placeholders})", list(ids)
@@ -285,12 +285,19 @@ def update_messages(settings: Settings, action: str, ids: list[int] | None = Non
         where, params = "", []
     else:
         return 0
+    # A sender match is unbounded, so cap how many rows a single delete may touch (ids are already
+    # bounded upstream). Read the matching ids first so deliveries are deleted for exactly the rows removed.
     with connect(settings) as conn:
         if action == "delete":
-            conn.execute(f"DELETE FROM deliveries WHERE message_id IN (SELECT id FROM messages{where})", params)
-            cursor = conn.execute(f"DELETE FROM messages{where}", params)
-        else:
-            cursor = conn.execute(f"UPDATE messages SET is_read = ?{where}", [1 if action == "read" else 0, *params])
+            select_limit = f" LIMIT {int(max_rows)}" if max_rows else ""
+            rows = [r[0] for r in conn.execute(f"SELECT id FROM messages{where}{select_limit}", params).fetchall()]
+            if not rows:
+                return 0
+            placeholders = ",".join("?" * len(rows))
+            conn.execute(f"DELETE FROM deliveries WHERE message_id IN ({placeholders})", rows)
+            cursor = conn.execute(f"DELETE FROM messages WHERE id IN ({placeholders})", rows)
+            return cursor.rowcount
+        cursor = conn.execute(f"UPDATE messages SET is_read = ?{where}", [1 if action == "read" else 0, *params])
         return cursor.rowcount
 
 

@@ -1,4 +1,4 @@
-import { barChart, lineChart, sparkline } from "./charts.js?v=6";
+import { barChart, lineChart, sparkline } from "./charts.js?v=7";
 
 const API = "/dashboard/api";
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -1234,7 +1234,7 @@ $("#settingsForm").addEventListener("submit", async (event) => {
   const status = $("#saveStatus");
   const data = Object.fromEntries(new FormData(form));
   for (const name of ["port", "smtp_port", "rate_limit_per_minute", "retention_days", "log_retention_days", "offline_after_minutes"]) data[name] = Number(data[name]);
-  for (const name of ["smtp_use_tls", "allow_tunnel_dashboard", "notify_device_offline"]) data[name] = form.elements[name].checked;
+  for (const name of ["smtp_use_tls", "allow_tunnel_dashboard", "notify_device_offline", "allow_lan_outbound"]) data[name] = form.elements[name].checked;
   status.className = "inline-status"; status.textContent = "Saving…";
   try {
     await api("/settings", { method: "PUT", body: data });
