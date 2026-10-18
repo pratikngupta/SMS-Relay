@@ -463,6 +463,7 @@ class HeartbeatPayload(BaseModel):
     battery_temp_c: float = Field(default=0.0, ge=-100, le=200)
     network_connection_mode: str = Field(default="Wi-Fi", max_length=40)
     signal_status: str = Field(default="Connected", max_length=40)
+    ip_address: str = Field(default="Unknown", max_length=45)
     uptime_hours: float = Field(default=0.0, ge=0)
     free_storage_gb: float = Field(default=0.0, ge=0)
     service_enabled: bool = True
@@ -471,6 +472,7 @@ class HeartbeatPayload(BaseModel):
     total_failed: int = Field(default=0, ge=0)
     latency_ms: int = Field(..., ge=0)
     timestamp: int = Field(..., gt=0)
+    sent_at_ms: int = Field(default=0, ge=0)
 
 
 def _ingest_payload_kind(value) -> str:

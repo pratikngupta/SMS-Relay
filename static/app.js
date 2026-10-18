@@ -402,7 +402,8 @@ function renderPhone() {
           ${fact("Time to reach the relay", `${d.latency_ms} ms`)}
           ${fact("Running for", duration(d.uptime_hours))}
           ${fact("Free storage", `${d.free_storage_gb} GB`)}
-          ${fact("IP address", escapeHtml(d.client_ip || "Unknown"))}
+          ${fact("Local IP", escapeHtml(d.ip_address || "Unknown"))}
+          ${fact("Gateway IP", escapeHtml(d.client_ip || "Unknown"))}
           ${fact("First seen", escapeHtml(dayFmt.format(new Date(d.first_seen * 1000))))}
         </dl>
         <div class="phone-actions"><button class="btn sm danger" id="removeDevice" type="button">${icon("trash")}Remove this phone</button></div>

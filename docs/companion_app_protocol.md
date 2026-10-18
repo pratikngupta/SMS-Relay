@@ -45,6 +45,7 @@ server accepts when its AUD is in `SMS_CF_ACCESS_AUD`.
   "battery_temp_c": 31.5,
   "network_connection_mode": "Wi-Fi",
   "signal_status": "Connected",
+  "ip_address": "192.168.1.145",
   "uptime_hours": 48.2,
   "free_storage_gb": 34.5,
   "service_enabled": true,
@@ -52,7 +53,8 @@ server accepts when its AUD is in `SMS_CF_ACCESS_AUD`.
   "total_forwarded": 140,
   "total_failed": 2,
   "latency_ms": 38,
-  "timestamp": 1710000000000
+  "timestamp": 1710000000000,
+  "sent_at_ms": 1710000000000
 }
 ```
 
@@ -62,6 +64,8 @@ server accepts when its AUD is in `SMS_CF_ACCESS_AUD`.
 | `network_connection_mode` | `Wi-Fi`, `Cellular`, `Ethernet`, `Disconnected` |
 | `signal_status` | `Connected`, `No Signal` |
 | `service_enabled` | `false` when the forwarding toggle is paused |
+| `ip_address` | Local network IPv4 address assigned to the phone (e.g. `192.168.1.145`) |
+| `sent_at_ms` | Unix epoch ms when the packet was dispatched (may be absent in older app versions) |
 
 Expected response: `201 {"status":"success"}` on `/api/sms`, `200` on `/api/heartbeat`.
 
