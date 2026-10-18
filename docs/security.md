@@ -5,13 +5,14 @@
 | Threat | Mitigation | Where |
 |---|---|---|
 | Anyone on the internet posting fake SMS | API tokens / CF service token / Access JWT required over the tunnel | `verify_ingestion_auth` |
-| Token guessing | Per-IP rate limit runs before auth; constant-time compares | `enforce_ingestion_rate_limit` |
+| Token guessing | Per-IP rate limit before auth, keyed on the real TCP peer — the Cloudflare client-IP header is honored only from a Cloudflare/loopback peer and `X-Forwarded-For` is never read; constant-time compares | `enforce_ingestion_rate_limit`, `extract_client_ip` |
+| SSRF via admin channel URLs | https-only; host resolved and connection pinned to a validated public IP (private/loopback/169.254.169.254 blocked, opt-in `allow_lan_outbound` for LAN); redirects not followed | `channels._http`, `channels._safe_addresses` |
 | Stolen phone token reads inbox or changes SMTP | Phone API tokens never accepted for dashboard | `authenticate_dashboard` |
 | Phone's Cloudflare service token used on the dashboard (bypasses 2FA) | Separate Access apps for `/dashboard` and `/api`; server only accepts **user** JWTs (with `email`) for the dashboard, service-token JWTs (`common_name`) only for ingestion | `access.is_user_token` |
 | Remote dashboard exposure | Off by default; when on, needs Access JWT or admin token/session | `authenticate_dashboard` |
 | Forged `Cf-Access-Jwt-Assertion` header | Signature (team JWKS), `aud`, `iss`, `exp` verified | `app/access.py` |
 | CSRF via cookie auth | Non-GET needs `X-SMS-Relay: 1` (forces CORS preflight; none approved) | `require_dashboard`, `/login` |
-| DNS rebinding against the no-login LAN dashboard | Host header must be IP / localhost / `.local` / `.lan` / `.home.arpa` / `.internal` / single-label / `dashboard_hosts` | `is_trusted_lan_host` |
+| DNS rebinding against the no-login LAN dashboard | The connection must come from a **local address** and the Host must be this machine's own name/IP or an explicit `dashboard_hosts` entry (no blanket `.local`/`.lan`/single-label trust) | `is_trusted_lan_host` |
 | XSS | Strict CSP `default-src 'self'`; all rendered data escaped | `DASHBOARD_CSP`, `escapeHtml` |
 | Memory DoS via huge or chunked bodies | 64 KB limit counting streamed bytes | `BodySizeLimitMiddleware` |
 | Crash via NaN/Infinity | `allow_inf_nan=False`; custom 422 handler never echoes input | `HeartbeatPayload`, `validation_error_handler` |
@@ -23,12 +24,14 @@
 
 ## Known gaps
 
-- `X-Forwarded-For` / `CF-Connecting-IP` are trusted from any client: a LAN device can
-  rotate them to evade the rate limit (still needs a valid token).
 - Channel secrets are stored in plaintext in SQLite; protect the DB file.
 - Admin sessions can't be revoked individually (rotate `admin_token` to sign everyone out).
-- Webhook/ntfy URLs are admin-supplied and fetched server-side (SSRF is accepted for an
-  admin-only setting).
+- With `allow_lan_outbound` set, a malicious *admin* can point channels at any private/LAN
+  address the flag permits (loopback and 169.254.169.254 stay blocked) — the dashboard is
+  trusted admin territory, so this is an accepted trade-off for self-hosted LAN channels.
+- The Cloudflare anycast ranges in `CLOUDFLARE_IP_RANGES` should be kept current; if they go
+  stale, tunnel traffic degrades to a shared per-peer rate-limit bucket (slower to throttle,
+  not an auth bypass).
 
 ## Regression checklist
 
@@ -55,6 +58,11 @@ Run against a temp copy (see CLAUDE.md) started with
 | 13th bad-token request from one IP within a minute | 429 |
 | Admin login wrong token / right token, then reload with cookie | 401 / 200 / still signed in |
 | Service-token JWT (claims `common_name`, no `email`) → `/api/sms` / `/dashboard/api/me` | 201 / 401 |
+| Channel create with an `http://` URL | 422 (https required) |
+| Channel test → `https://169.254.169.254/latest/meta-data/` | 400 "Blocked ... internal" (even with `allow_lan_outbound`) |
+| Channel test → `https://127.0.0.1/h` with `allow_lan_outbound=true` | 400 "Blocked" (loopback always) |
+| Bad-token burst from one peer with rotating `X-Forwarded-For` | 429 (keyed on real peer; XFF ignored) |
+| Dashboard route, local peer, `Host: not-my-machine.local` (not in allowlist) | 403 |
 
 JWT unit test: sign tokens with a local RSA key, stub `access._jwk_clients[issuer]` with an
 object whose `get_signing_key_from_jwt` returns the public key, and check valid → accept;

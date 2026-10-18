@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
   <link rel="preload" href="/static/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/styles.css?v=6">
+  <link rel="stylesheet" href="/static/styles.css?v=7">
   <script src="/static/theme.js?v=6"></script>
 </head>
 <body>
@@ -190,6 +190,7 @@
         <nav class="settings-index" aria-label="Settings sections">
           <button type="button" data-section="set-phone">Phone connection</button>
           <button type="button" data-section="set-remote">Remote access</button>
+          <button type="button" data-section="set-outbound">Outbound delivery</button>
           <button type="button" data-section="set-email">Email</button>
           <button type="button" data-section="set-alerts">Alerts and cleanup</button>
           <button type="button" data-section="set-server">Server</button>
@@ -220,7 +221,14 @@
             </div>
             <p class="note" id="ssoNote">Set both to sign in once at Cloudflare, with no second password here.</p>
             <label class="field"><span>Admin token</span><input class="input" name="admin_token" type="password" autocomplete="new-password" data-secret="has_admin_token"><small>Only needed if you don't use Cloudflare Access.</small></label>
-            <label class="field"><span>Other local addresses for this dashboard</span><input class="input" name="dashboard_hosts" placeholder="sms.home, pi.tailnet.ts.net"><small>IP addresses, localhost and .local names always work. This blocks malicious websites from reaching the dashboard.</small></label>
+            <label class="field"><span>Other local addresses for this dashboard</span><input class="input" name="dashboard_hosts" placeholder="sms.home, pi.tailnet.ts.net"><small>IP addresses and localhost always work. Add any other name you use to open the dashboard here; this is what blocks malicious websites from reaching it.</small></label>
+          </section>
+
+          <section class="set" id="set-outbound">
+            <h2>Outbound delivery</h2>
+            <p>Where notifications are sent. By default the relay refuses channels that point at private or internal addresses, so a misconfigured channel can’t be used to probe your network or the cloud.</p>
+            <label class="switch field"><input type="checkbox" name="allow_lan_outbound"><span>Allow channels to reach LAN / internal addresses</span></label>
+            <p class="note">Only needed for self-hosted channels (your own ntfy, a local script on your network, …). Loopback and the 169.254.169.254 metadata address are always blocked.</p>
           </section>
 
           <section class="set" id="set-email">
@@ -296,6 +304,6 @@
     </form>
   </div>
 
-  <script type="module" src="/static/app.js?v=6"></script>
+  <script type="module" src="/static/app.js?v=7"></script>
 </body>
 </html>

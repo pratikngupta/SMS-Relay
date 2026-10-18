@@ -13,6 +13,16 @@ logger = logging.getLogger("sms_gateway")
 BUILTIN_EMAIL_ID = "email"
 MAX_PATTERN_LENGTH = 200
 
+# A group that contains an unbounded quantifier and is itself repeated is a classic catastrophic
+# backtracking pattern (e.g. (a+)+). SMS bodies are attacker-controlled, so such a stored rule
+# pattern is refused instead of allowed to hang the relay.
+_CATASTROPHE_PATTERN = re.compile(r"\([^()]*[+*][^()]*\)(?:[+*]|\{\d*,\})")
+
+
+def is_catastrophic_pattern(pattern: str) -> bool:
+    """Heuristic: does this regex contain a nested-quantifier group that can backtrack catastrophically?"""
+    return bool(_CATASTROPHE_PATTERN.search(pattern))
+
 
 def builtin_email_configured(settings: Settings) -> bool:
     return bool(settings.forwarding_email and settings.smtp_host)
@@ -39,8 +49,11 @@ def _matches_text(pattern_text: str, value: str) -> bool:
     """Comma-separated substrings (case-insensitive), or a /regex/ for advanced matching."""
     for pattern in _patterns(pattern_text):
         if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
+            inner = pattern[1:-1][:MAX_PATTERN_LENGTH]
             try:
-                if re.search(pattern[1:-1][:MAX_PATTERN_LENGTH], value, re.IGNORECASE):
+                if is_catastrophic_pattern(inner):
+                    continue  # refuse to run a pattern that could hang on a long SMS body
+                if re.search(inner, value, re.IGNORECASE):
                     return True
             except re.error:
                 continue
