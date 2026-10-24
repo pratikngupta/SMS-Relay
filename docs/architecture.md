@@ -101,11 +101,18 @@ running process keeps using the new path for new connections).
 - `index.html`: top bar, SVG icon sprite, five views (`#inbox`, `#phone`, `#rules`,
   `#activity`, `#settings`; old `#phones`/`#forwarding`/`#routing`/`#alerts`/`#watch` hashes
   still resolve), `<dialog>` for modals, sign-in overlay.
-- `app.js`: state object, `api()` wrapper, per-view load/render functions, SSE handlers,
-  hash routing, toasts, theme, notifications, service worker registration. Key renderers:
-  `renderPhoneStrip`, `renderCodeHero` (newest code < 10 min old, ticks every 15 s),
-  `messageHtml` (postmarked letters), `renderPhone`, `renderRoutingFlow` + `drawWires`
-  (SVG connectors phone → rules → channels; `highlightRoute` lights the "Try a message" path),
-  `renderLogs` (grouped by day).
+- `app.js` is the entry point only: boot, hash routing, theme, global listeners, service
+  worker registration. Everything else is split by data domain:
+  - `static/lib/` — shared domains: `state`, `dom`, `format`, `util`, `http` (`api`, `toast`),
+    `modal`, `auth`, `stats`, `devices` (incl. `renderPhoneStrip`), `channels`, `categories`,
+    `alerts` (watch + sorting rules, incl. `renderWatch`/`renderSortRules`), `events` (SSE).
+  - `static/views/` — screen markup and its interaction handlers: `inbox`, `code-hero`,
+    `phone`, `routing` (`renderRoutingFlow`, `drawWires`, `highlightRoute`), `watch`,
+    `activity`, `settings`.
+  - A module owns its domain's `loadX()`/`renderX()` even when the painted node sits in
+    another view. Only `app.js` and `lib/events.js` may import view modules; views never
+    import each other except `views/settings.js → views/routing.js` (re-load forwarding after
+    a settings save) and `views/code-hero.js → views/inbox.js` (`refreshCounts`, `renderThread`).
+    The graph is acyclic.
 - `charts.js`: `barChart`, `lineChart`, `sparkline` (SVG, ResizeObserver, tooltip, "View data" table).
 - `sw.js`: network-first cache for the shell; never caches `/api/` or `/dashboard/api/`.

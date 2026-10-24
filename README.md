@@ -59,7 +59,9 @@ A secure, deployment-ready SMS ingestion gateway and forwarding server built wit
 │   ├── otp.py                      # Verification-code detection
 │   └── routing.py                  # Forwarding rules and delivery dispatch
 ├── static/
-│   ├── app.js                      # Dashboard logic
+│   ├── app.js                      # Entry point: boot, routing, theme, global listeners
+│   ├── lib/                        # Data domains (state, http, devices, alerts, SSE…)
+│   ├── views/                      # Screen markup and its interaction handlers
 │   ├── charts.js                   # Dependency-free SVG charts
 │   ├── index.html                  # Dashboard interface
 │   ├── manifest.webmanifest, sw.js # Installable app (PWA)

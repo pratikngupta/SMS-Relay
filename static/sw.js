@@ -1,6 +1,6 @@
 // Network-first service worker: makes the dashboard installable and lets the shell open offline.
 // API responses and the live event stream are never cached.
-const CACHE = "sms-relay-v11";
+const CACHE = "sms-relay-v12";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => {

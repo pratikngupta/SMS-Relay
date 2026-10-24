@@ -16,7 +16,7 @@ The short version is in `CLAUDE.md`. This file explains the patterns with exampl
 | `app/watch.py` | Heartbeat-driven alerts: metric specs, presets, rule evaluation, firing |
 | `app/events.py` | SSE broker (`broker.publish`) |
 | `app/otp.py` | Verification-code detection |
-| `static/` | Vanilla JS dashboard (`app.js`, `charts.js`), CSS, PWA files |
+| `static/` | Vanilla JS dashboard: `app.js` entry, `lib/` domains, `views/` screens, `charts.js`, CSS, PWA files |
 
 Keep SQL in `database.py` and HTTP concerns in `main.py`. Modules under `app/` don't import `main`.
 
@@ -60,7 +60,12 @@ with connect(settings) as conn:            # commits on success, always closes
 
 ## Frontend
 
-- No build step, no frameworks, no CDN. ES modules; `app.js` imports `./charts.js?v=N`.
+- No build step, no frameworks, no CDN. ES modules; every import carries `?v=N` for cache
+  busting (`app.js` imports `lib/` and `views/`, modules import `../charts.js?v=N`).
+- One module per data domain: `lib/` holds shared domains and their renderers, `views/` holds
+  screen markup and its listeners. `lib/` never imports a view; only `app.js` and
+  `lib/events.js` may import views. Keep the import graph acyclic — a cycle plus a top-level
+  call to an imported `const` is a `ReferenceError`.
 - **CSP `default-src 'self'`**: no inline scripts, no `style=""` attributes in HTML strings.
   Dynamic sizes: SVG attributes (`width="42"`) or `element.style.left = ...` from JS.
 - Render with template strings and **always** `escapeHtml()` interpolated data. Icons:

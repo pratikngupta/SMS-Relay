@@ -21,7 +21,7 @@ Read on demand:
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 # Run locally (reads .env and .sms-relay-settings.json from the CWD)
-.venv/bin/python main.py                       # binds SMS_HOST:SMS_PORT (default 0.0.0.0:8000)
+.venv/bin/python main.py                       # binds SMS_HOST:SMS_PORT (code default 8001; .env.example and Docker set 8000)
 .venv/bin/uvicorn main:app --port 8000 --timeout-graceful-shutdown 5
 
 # Docker
@@ -29,7 +29,7 @@ docker compose up -d --build                   # healthcheck hits /api/health on
 
 # Quick sanity checks
 .venv/bin/python -c "import main"              # import/route registration
-node --check static/app.js static/charts.js    # JS syntax
+node --check static/app.js static/charts.js static/lib/*.js static/views/*.js   # JS syntax
 ```
 
 Dependencies are pinned in `requirements.txt` (`pip freeze` style). After adding a package,
@@ -49,7 +49,8 @@ There is **no automated test suite** yet (see HANDOVER.md). Verify changes like 
    ```
    To test migrations on real data, copy the DB with `sqlite3`'s backup API (read-only source).
 2. **Never point test channels at real services** (ntfy.sh, api.telegram.org, …). Use a local
-   HTTP receiver for webhook tests, or a closed local port (`http://127.0.0.1:9`) to test failures.
+   HTTP receiver for webhook tests, or a closed local port (`https://127.0.0.1:9`) to test
+   failures — `app/channels.py:114` rejects non-https webhook URLs, so `http://` 422s.
 3. Exercise the companion app's exact payloads from `docs/companion_app_protocol.md` with curl
    (SMS → 201, heartbeat to `/api/sms` → 201, `/api/heartbeat` → 200).
 4. Re-run the security regression list in `docs/security.md` after touching auth, middleware,
@@ -58,6 +59,10 @@ There is **no automated test suite** yet (see HANDOVER.md). Verify changes like 
    `--headless=new`, DevTools protocol via Node's built-in `WebSocket`) to screenshot desktop
    (1440×1000) and mobile (390×844) in light and dark, and check the console for errors. Hash
    navigation (`#phones`) doesn't reload the page; navigate to a different path to force a reload.
+   To compare two builds pixel-for-pixel, pin the clock with `Page.addScriptToEvaluateOnNewDocument`
+   (`Date.now = () => CLOCK`) and `UPDATE` the seeded `heartbeats.ts` / `messages.received_ts` /
+   `logs.created_ts` to the same value — sparklines, countdown rings and relative times otherwise
+   drift. Use a fresh `--user-data-dir` per run, or the service worker serves stale assets.
 6. Unit-level checks: import `main`, point `main.settings.db_path` at a temp file, call
    `db.init_db(settings)`, then call functions directly (e.g. `check_offline_devices`).
 
@@ -73,18 +78,22 @@ There is **no automated test suite** yet (see HANDOVER.md). Verify changes like 
 - **Logging to the activity log**: `db.record_log(settings, LEVEL, "Short event", "details")`.
   It also pushes a live `log` event. Config changes include `by {actor(identity)}`.
 - **Live updates**: `broker.publish("event", data)` (thread-safe). Add a matching
-  `source.addEventListener` in `static/app.js`.
+  `source.addEventListener` in `static/lib/events.js` (the SSE hub).
 - **Slow I/O** (SMTP, webhooks, alerts) runs in `BackgroundTasks`, after the phone gets its
   response, so slow channels never cause app retries and duplicate SMS.
-- **Frontend**: vanilla ES modules, no build step, no CDN. The CSP is `default-src 'self'`, so:
-  no inline `<script>`, no `style="..."` attributes (set `el.style.x` from JS, or use SVG
-  attributes/classes). Escape every interpolated value with `escapeHtml()`. All API calls go
-  through `api()` (adds `X-SMS-Relay: 1`, handles 401 → sign-in screen).
+- **Frontend**: vanilla ES modules, no build step, no CDN. `static/app.js` is the entry point;
+  `static/lib/*` owns data domains (`state`, `http`, `devices`, `alerts`, `events`…),
+  `static/views/*` owns screen markup and its listeners. `lib/` never imports a view — only
+  `app.js` and `lib/events.js` may import views — and the import graph stays acyclic. The CSP is
+  `default-src 'self'`, so: no inline `<script>`, no `style="..."` attributes (set `el.style.x`
+  from JS, or use SVG attributes/classes). Escape every interpolated value with `escapeHtml()`.
+  All API calls go through `api()` (adds `X-SMS-Relay: 1`, handles 401 → sign-in screen).
 - **CSS**: tokens in `:root`, dark mode both via `prefers-color-scheme` and `[data-theme]`.
   Status colors (good/warning/critical) always come with an icon or label.
 - Comments explain *why*, not what. Match the surrounding density.
-- Bump `?v=N` on `styles.css`/`app.js`/`charts.js` in `index.html` and the import in
-  `app.js`, plus `CACHE` in `static/sw.js`, when shipping frontend changes.
+- Bump `?v=N` on `styles.css`/`app.js`/`charts.js`/`theme.js` in `index.html`, on every
+  `static/lib/*` and `static/views/*` import, plus `CACHE` in `static/sw.js`, when shipping
+  frontend changes.
 
 ## Hard rules
 
@@ -93,3 +102,20 @@ There is **no automated test suite** yet (see HANDOVER.md). Verify changes like 
 - Phone API tokens must never grant dashboard access.
 - Do not commit `.env`, `.sms-relay-settings.json`, `sms_archive.db*`, or `.txt` (holds real tokens).
 - Commit messages: conventional style (`feat:`, `fix:`, `docs:`), imperative mood.
+
+## Gotchas
+
+- **Never add `--proxy-headers`.** `main.py:1495` sets `proxy_headers=False` deliberately — per-IP
+  rate limiting and the spoofing fix (`0c0d8c6`) depend on it, and `1383b94` exists because a stray
+  `--proxy-headers` value crashed uvicorn startup.
+- **Import specifiers must be relative.** `static/app.js` is served at `/static/app.js`, so a bare
+  specifier (`from "lib/dom.js"`) throws in the browser even though `node --check` passes — the
+  dashboard paints its shell (nav, theme toggle, "Connecting") with no content and no server-side
+  error. Confirm frontend changes by loading the page, not by syntax checks.
+- **The dashboard rejects unknown Host headers.** `is_trusted_lan_host` (`main.py:331`) accepts only
+  a local IP, this machine's own resolved name, or a hostname in `SMS_DASHBOARD_HOSTS`
+  (`app/config.py:63`). An arbitrary `*.local` name is rejected by design (DNS-rebinding defense) —
+  curl `127.0.0.1`, not the machine name.
+- **SSE has no backfill.** `app/events.py:44` drops a subscriber whose queue fills rather than
+  buffering it, and reconnects never replay missed events. Anything consuming live updates must
+  refetch state on connect.
