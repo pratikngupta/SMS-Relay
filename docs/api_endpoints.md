@@ -42,17 +42,18 @@ Payload fields: `docs/companion_app_protocol.md`.
 |---|---|---|
 | GET | `/dashboard/api/me` | `{method, user, access_sso, admin_login, can_logout, logout_url}`; method ∈ local, cloudflare-access, admin-token, admin-session |
 | POST | `/dashboard/api/logout` | Clears session cookie; returns Access logout URL when applicable |
-| GET | `/dashboard/api/events` | SSE stream. Events: `hello`, `message` (serialized message), `delivery` `{message_id, channel, status, error}`, `device` (device view), `device_removed`, `messages_changed`, `log`. Keepalive comment every 20 s. |
+| GET | `/dashboard/api/events` | SSE stream. Events: `hello`, `message` (serialized message), `delivery` `{message_id, channel, status, error}`, `device` (device view), `device_removed`, `messages_changed`, `log`, `watch_alert` `{rule_id, rule, device_name, value, detail}`, `watch_cleared` `{rule_id, rule, device_name}`, `category_changed` `{message_id, category}`. Keepalive comment every 20 s. |
 
 ## Dashboard: messages
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/dashboard/api/messages` (also `/api/messages`) | `?q&device&sender&unread=true&before_id&limit≤200` → list of messages with `otp_code`, `is_read`, `deliveries[]` |
+| GET | `/dashboard/api/messages` (also `/api/messages`) | `?q&device&sender&unread=true&before_id&limit≤200&category` → list of messages with `otp_code`, `is_read`, `category`, `category_source` (auto/rule/manual), `deliveries[]` |
 | GET | `/dashboard/api/conversations` | `?device&q` → `[{sender, count, unread, last_id, last_message, last_received_ts, last_device, last_otp}]` |
-| POST | `/dashboard/api/messages/bulk` | `{action: read\|unread\|delete, ids?, sender?, all?}` → `{updated}`. Delete+all is rejected. |
+| POST | `/dashboard/api/messages/bulk` | `{action: read\|unread\|delete\|category, ids?, sender?, all?, category?}` → `{updated}`. Delete+all is rejected; `category` needs one of the five category keys |
 | POST | `/dashboard/api/messages/{id}/resend` | Re-runs routing in the background |
-| GET | `/dashboard/api/messages/export.csv` | `?q&device&sender`; formula-injection-safe CSV |
+| POST | `/dashboard/api/messages/{id}/category` | `{category}` — sets it by hand; a hand-set category is never overwritten by a rule |
+| GET | `/dashboard/api/messages/export.csv` | `?q&device&sender&category`; formula-injection-safe CSV |
 | GET | `/dashboard/api/stats` | `?tz_offset=<minutes east of UTC>` → totals, unread, today, failed deliveries today, `per_day[14]`, `per_device`, device status counts |
 
 ## Dashboard: phones
@@ -75,9 +76,24 @@ Payload fields: `docs/companion_app_protocol.md`.
 | POST | `/dashboard/api/channels/test` | Channel body + optional `id` (to reuse stored secrets); sends a test notification |
 | POST | `/dashboard/api/channels/email/test` | Test the built-in email channel with saved settings |
 | GET | `/dashboard/api/rules` | Ordered by position |
-| POST / PUT / DELETE | `/dashboard/api/rules[/{id}]` | `{name, enabled, match_sender, match_body, match_device, otp_only, action: forward\|drop, channel_ids[]}`; forward requires ≥1 known channel; regexes are compiled to validate |
+| POST / PUT / DELETE | `/dashboard/api/rules[/{id}]` | `{name, enabled, match_sender, match_body, match_device, match_category, otp_only, action: forward\|drop, channel_ids[]}`; forward requires ≥1 known channel; regexes are compiled to validate and capped at 200 characters |
 | POST | `/dashboard/api/rules/reorder` | `{ids:[...]}` → new ordered list |
-| POST | `/dashboard/api/rules/preview` | `{sender, message, device_name?}` → `{rule, channel_ids, channels, otp}` (nothing is sent) |
+| POST | `/dashboard/api/rules/preview` | `{sender, message, device_name?}` → `{rule, channel_ids, channels, otp, category, category_source, category_label}` (nothing is sent) |
+
+## Dashboard: alerts (phone watch) and message sorting
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/dashboard/api/watch-metrics` | `{metrics, presets}` — the metrics a heartbeat can be watched and the quick-add presets |
+| GET | `/dashboard/api/watch-rules` | Rules with `readings[]` (current value + tripped flag per phone) and a plain-language `sentence` |
+| POST / PUT / DELETE | `/dashboard/api/watch-rules[/{id}]` | `{name, device?, metric, operator: below\|above, threshold, require_not_charging, channels[], repeat_minutes≤1440, notify_recovery, enabled}`. Flag metrics (signal, forwarding, charging) have no threshold. Max 40 rules; unknown metrics/channels/phones → 422 |
+| POST | `/dashboard/api/watch-rules/preview` | Same body; checks it against each matching phone's last heartbeat and returns `{sentence, readings, channels_sent}` — nothing is sent |
+| GET | `/dashboard/api/categories` | `[{key, label, count}]` for the five categories |
+| GET | `/dashboard/api/category-rules` | Sorting rules, ordered by position |
+| POST / PUT / DELETE | `/dashboard/api/category-rules[/{id}]` | `{name, enabled, match_sender, match_body, category}`; regexes compiled and capped; max 40 rules |
+
+Watch alerts are evaluated in a background task after the phone gets its response, so a slow
+channel can never make the app retry and duplicate a heartbeat.
 
 ## Dashboard: activity & settings
 

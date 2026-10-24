@@ -70,6 +70,55 @@
 			"branch": "main",
 			"repository": "pratikngupta/SMS-Relay",
 			"history_available": true
+		},
+		{
+			"audit_id": "2026-10-24T05:49:58.016Z",
+			"mode": "balanced",
+			"started_at": "2026-10-24T05:49:58.016Z",
+			"completed_at": null,
+			"status": "in_progress",
+			"phases": {
+				"L1": {
+					"status": "in_progress",
+					"attempt": 1,
+					"max_attempts": 6,
+					"started_at": "2026-10-24T05:49:58.033Z",
+					"heartbeat_at": "2026-10-24T05:50:28.034Z",
+					"last_event_at": "2026-10-24T05:50:28.008Z",
+					"run_id": "l1-2026-10-24T05-49-58-016Z-a1-68b9e2a9",
+					"last_tool": "bash",
+					"last_tool_summary": "cd \"/Users/pratik/Developer/sms relay\"; grep -rE \"(CVE-[0-9]{4}-[0-9]+|GHSA-[a-z0-9-]+)\" …"
+				},
+				"L2": {
+					"status": "pending"
+				},
+				"L3": {
+					"status": "pending"
+				},
+				"L4": {
+					"status": "pending"
+				},
+				"L5": {
+					"status": "pending"
+				},
+				"L6": {
+					"status": "pending"
+				},
+				"L6b": {
+					"status": "pending"
+				},
+				"L6c": {
+					"status": "pending"
+				},
+				"L7": {
+					"status": "pending"
+				}
+			},
+			"agent_sdk": "pi",
+			"commit": "1383b94cd4cc0245d6529c1301bea2b04fb958f5",
+			"branch": "dev",
+			"repository": "pratikngupta/SMS-Relay",
+			"history_available": true
 		}
 	]
 }

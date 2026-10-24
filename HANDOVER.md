@@ -2,9 +2,65 @@
 
 Session baton: where things stand and what to do next. Update this at the end of every session.
 
-**Last session:** 2026-10-16. **Branch:** `main`.
+**Last session:** 2026-10-24. **Branch:** `dev`.
 
 ## Where we left off
+
+**2026-10-24 — security scan fixes, modal close fix, Alerts + Routing merged into "Rules" (uncommitted, on `dev`)**
+
+- **Claude Security scan → fixes applied directly in the working tree** (not as patch files):
+  ingestion is now fail-closed when no credential is configured (`main.py:verify_ingestion_auth`);
+  the regex ReDoS guard uses a bounded subprocess probe anchored with a non-matching input
+  (`app/routing.py:pattern_is_too_slow`) instead of a heuristic that accepted `(a|a{2})+`;
+  CSV export streams rows from a generator (`app/database.py:iter_messages_for_export`) rather than
+  loading the whole archive into memory; `db_path` set from the dashboard is confined to the
+  directory the relay runs from (`app/config.py:validate_db_path`); an SMTP test against a
+  different host is refused unless it brings its own password, and plaintext SMTP login with a
+  stored password is refused (`app/email_forwarder.py`).
+  Behaviour changes to be aware of: a phone with no token now gets 401 instead of being accepted;
+  rules saved before this change are not retro-probed, only new/edited ones.
+- **Modal close bug fixed**: every modal's submit handler called `preventDefault()` unconditionally,
+  which swallowed the `<dialog>`'s built-in dismissal, so X, Cancel and Escape did nothing. Handlers
+  now return early when the submitter is a `formmethod="dialog"` button, and `#modal` closes itself
+  on Escape. Verified in headless Chrome (X click, Cancel click, Escape, confirm-dialog cancel).
+- **Alerts and Routing are now one tab, "Rules"**: the wire diagram is the hero, one "Try a message"
+  tester reports both the route and the sorting decision (the separate sort tester is gone), and
+  phone watch + message sorting sit below as sibling blocks. `.alert-block` → `.rule-block`, mobile
+  bottom nav is 5 columns, asset versions bumped to `?v=10` / `sms-relay-v10`.
+  Verified with headless Chrome at 1440×1000 and 390×844, light and dark, console clean.
+
+## Where we left off (older)
+
+**2026-10-24 — phone watch + message sorting (uncommitted, on `dev`)**
+
+Two new features, both additive: the ingestion contract, existing endpoints and the auth model
+are unchanged.
+
+- **Phone watch** (`app/watch.py`): rules on heartbeat metrics (battery, battery temp, free
+  storage, latency, failed forwards, uptime, signal, forwarding, charging), one per phone or for
+  all phones, sent to the channels you pick. Fires on the transition into the tripped state,
+  repeats every `repeat_minutes` while tripped, and reports recovery. Six presets in the UI.
+  New endpoints `/dashboard/api/watch-metrics`, `/dashboard/api/watch-rules[/{id}]`,
+  `/dashboard/api/watch-rules/preview`; new tables `watch_rules` / `watch_state`.
+- **Message sorting** (`app/categorize.py`): every SMS is classified as Important / Bank / Spam /
+  Not important / Unsorted as it arrives, with owner rules (`/dashboard/api/category-rules`)
+  overriding the built-in patterns and a hand-set category overriding everything. Inbox has
+  category chips, each letter carries a stamp, routing rules can match on category
+  (`match_category`), and CSV export/filtering accept `?category=`.
+- **Security pass**: heartbeat/SMS text fields collapse newlines (`_one_line`) so a phone can't
+  forge lines in logs, email headers or alert bodies; rule regexes are compiled and length-capped
+  at save time (previously they were silently truncated at match time); watch rules and sorting
+  rules are capped at 40 each; `check_watch_rules` now resolves channels once and writes all
+  tripped states in one transaction instead of opening a connection per rule; the built-in
+  category backfill uses `executemany`; `insert_message` records the real `category_source`
+  (`rule`, not just `auto`); `channel_by_id` was replaced by `resolve_channels`.
+
+Verified with curl against a temp copy (ingestion contract, auth matrix, 422/403/409/413 paths,
+ReDoS refusal, watch transition/clear/repeat, flag metrics, SSRF-blocked watch alert to
+`https://127.0.0.1:9`, backfill on a DB with no `category` column) and headless Chrome on
+desktop/mobile, light/dark — console clean, preset buttons add rules, chips/stamps render.
+
+## Where we left off (older)
 
 The v2 dashboard rework is complete and committed (see SPEC.md §7):
 
@@ -46,6 +102,13 @@ live SMS arrival, two-phone switcher, tunnel sign-in, rule/channel/settings edit
 ## Known issues / limitations
 
 - **No automated tests.** Highest-priority gap.
+- Watch alerts were only exercised against the failure path (a webhook pointed at a closed local
+  port) — real Telegram/ntfy/email delivery of a watch alert is unverified, same as the other
+  channels.
+- A watch rule can only name a phone that is already registered; you can't pre-author a phone
+  that hasn't checked in yet (use "Any phone" instead).
+- Watch alerts have no quiet hours: with 40 rules × up to 20 channels a heartbeat can produce a
+  lot of outbound sends. The caps bound it, but per-rule quiet hours are still a good idea.
 - `X-Forwarded-For` / `CF-Connecting-IP` are trusted from any client, so a LAN device can spoof
   them to dodge the per-IP rate limit (it still needs a valid token to do anything).
 - Rate limiter and SSE broker are in-memory: single process only (don't run multiple workers).

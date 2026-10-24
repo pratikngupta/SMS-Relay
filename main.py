@@ -15,10 +15,11 @@ from typing import Annotated, Any, Literal, Optional, Union
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, field_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, field_validator, model_validator
 from starlette.staticfiles import StaticFiles
 
 from app import access, database as db
+from app.categorize import CATEGORY_KEYS, CATEGORY_LABELS, classify
 from app.channels import CHANNEL_TYPES, Notification, masked_config, secret_keys, validate_config
 from app.config import Settings, SettingsUpdate, get_api_tokens, load_persisted_settings, public_settings, save_settings
 from app.email_forwarder import send_test_email
@@ -26,13 +27,18 @@ from app.events import broker
 from app.otp import extract_otp
 from app.routing import (
     BUILTIN_EMAIL_ID,
+    MAX_PATTERN_LENGTH,
     builtin_email_channel,
+    categorize,
     dispatch_message,
     is_catastrophic_pattern,
+    pattern_is_too_slow,
+    resolve_channels,
     resolve_destinations,
     send_alert,
     send_to_channel,
 )
+from app.watch import PRESETS, WATCH_METRICS, check_watch_rules, current_value, describe_rule
 
 
 settings = Settings()
@@ -44,6 +50,10 @@ logger = logging.getLogger("sms_gateway")
 
 SERVER_STARTED_AT = time.time()
 MAX_TRACKED_DEVICES = 50
+# Every rule is evaluated on every heartbeat, and one tripped rule can reach every channel it
+# names, so the number of rules is capped to keep alert storms off the outbound channels.
+MAX_WATCH_RULES = 40
+MAX_SORT_RULES = 40
 MONITOR_INTERVAL_SECONDS = 60
 PURGE_INTERVAL_SECONDS = 3600
 MAX_BULK_DELETE_ROWS = 1000
@@ -172,10 +182,10 @@ async def lifespan(app: FastAPI):
     logging.getLogger("sms_gateway").setLevel(settings.log_level)
     broker.bind(asyncio.get_running_loop())
 
-    if not settings.api_token:
+    if not settings.api_token and not (settings.cf_access_client_id and settings.cf_access_client_secret):
         logger.warning(
-            "SECURITY WARNING: SMS_API_TOKEN is empty! /api/sms is open to anyone on the internet. "
-            "Please configure an API token in .env or Settings."
+            "SECURITY WARNING: no ingestion credential is configured, so /api/sms and /api/heartbeat "
+            "will reject every request. Set SMS_API_TOKEN or Cloudflare Access credentials in .env or Settings."
         )
     logger.info(
         "Gateway ready. Public Tunnel Dashboard Access: %s%s",
@@ -379,8 +389,6 @@ def verify_ingestion_auth(
     2. Cloudflare Access Service Token headers (if configured)
     3. Bearer token or X-API-Token header (if SMS_API_TOKEN configured)
     """
-    is_external_tunnel = is_tunnel_request(request)
-
     if access.verify_access_jwt(settings, request.headers.get(access.ACCESS_JWT_HEADER)):
         return
 
@@ -414,12 +422,18 @@ def verify_ingestion_auth(
             detail="Missing or invalid Cloudflare Access credentials",
         )
 
-    # If neither CF Access nor API token is configured on server:
-    if is_external_tunnel:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required: SMS_API_TOKEN or Cloudflare Access credentials must be configured to receive requests over Cloudflare Tunnel.",
-        )
+    # Nothing is configured: fail closed. An unauthenticated POST to /api/sms would archive forged
+    # messages and forward them to the owner's channels, so a missing credential is a refusal rather
+    # than a pass-through, whether the caller arrived through a tunnel or straight at the port.
+    logger.warning(
+        "Rejected ingestion request from %s: no ingestion credential is configured",
+        extract_client_ip(request),
+    )
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required: set SMS_API_TOKEN or Cloudflare Access credentials before accepting SMS.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 @dataclass
@@ -505,7 +519,17 @@ def actor(identity: Identity) -> str:
     return identity.user if identity.method != "local" else "local network"
 
 
+# Category keys are defined in app/categorize.py; the Literal keeps the API and the UI in sync.
+CategoryKey = Literal["important", "bank", "spam", "low", "other"]
+
+
 # ---------------------------------------------------------------- ingestion payloads
+
+def _one_line(value: str) -> str:
+    """Collapse line breaks: these values end up in log lines, email headers and alert bodies,
+    where a newline from a phone could forge an extra line in any of them."""
+    return " ".join(value.split())
+
 
 class SmsPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -514,6 +538,11 @@ class SmsPayload(BaseModel):
     message: str = Field(..., min_length=1, max_length=20000)
     timestamp: int = Field(..., gt=0)
     device_name: Optional[str] = Field(None, max_length=120)
+
+    @field_validator("sender", "device_name")
+    @classmethod
+    def keep_on_one_line(cls, value: str | None) -> str | None:
+        return _one_line(value) if value is not None else None
 
 
 class HeartbeatPayload(BaseModel):
@@ -539,6 +568,14 @@ class HeartbeatPayload(BaseModel):
     latency_ms: int = Field(..., ge=0)
     timestamp: int = Field(..., gt=0)
     sent_at_ms: int = Field(default=0, ge=0)
+
+    @field_validator("device_name", "android_version", "charge_type", "network_connection_mode", "signal_status", "ip_address")
+    @classmethod
+    def keep_on_one_line(cls, value: str) -> str:
+        cleaned = _one_line(value)
+        if not cleaned:
+            raise ValueError("This field cannot be blank")
+        return cleaned
 
 
 def _ingest_payload_kind(value) -> str:
@@ -607,6 +644,9 @@ def process_heartbeat(payload: HeartbeatPayload, request: Request, background_ta
     device = next((d for d in db.list_devices(settings) if d["name"] == payload.device_name), None)
     if device:
         broker.publish("device", device_view(device))
+    # Watch conditions are checked after the phone has its response: a slow channel must never
+    # make the app retry and duplicate the heartbeat.
+    background_tasks.add_task(check_watch_rules, settings, payload.device_name, payload.model_dump())
     if was_offline:
         db.record_log(settings, "INFO", "Phone back online", f"{payload.device_name} is sending heartbeats again")
         background_tasks.add_task(
@@ -633,6 +673,8 @@ def receive_sms(payload: IngestPayload, request: Request, background_tasks: Back
     if device_name:
         device_name = device_name.strip()[:120] or None
 
+    otp = extract_otp(payload.message)
+    category, source = categorize(settings, payload.sender, payload.message, otp)
     record_id = db.insert_message(
         settings,
         payload.sender,
@@ -640,9 +682,11 @@ def receive_sms(payload: IngestPayload, request: Request, background_tasks: Back
         payload.timestamp,
         client_ip=client_ip,
         device_name=device_name,
+        category=category,
+        category_source=source,
     )
     origin_desc = f" on {device_name}" if device_name else ""
-    db.record_log(settings, "INFO", "SMS received", f"Message #{record_id} from {payload.sender}{origin_desc} via {client_ip} (Ray: {cf_ray})")
+    db.record_log(settings, "INFO", "SMS received", f"Message #{record_id} from {payload.sender}{origin_desc} via {client_ip} (Ray: {cf_ray}) — sorted as {CATEGORY_LABELS[category]}")
     logger.info("Received SMS #%s from %s%s via IP %s (Ray: %s)", record_id, payload.sender, origin_desc, client_ip, cf_ray)
 
     message = db.get_message(settings, record_id)
@@ -774,10 +818,11 @@ def get_messages(
     device: Optional[str] = Query(None, max_length=120),
     sender: Optional[str] = Query(None, max_length=64),
     unread: bool = False,
+    category: Optional[CategoryKey] = Query(None, description="Sort messages into one category"),
     before_id: Optional[int] = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=200),
 ):
-    return [serialize_message(m) for m in db.find_messages(settings, q, limit, device, sender, unread, before_id)]
+    return [serialize_message(m) for m in db.find_messages(settings, q, limit, device, sender, unread, before_id, category)]
 
 
 @app.get("/dashboard/api/conversations")
@@ -793,10 +838,11 @@ def get_conversations(
 
 
 class BulkMessageAction(BaseModel):
-    action: Literal["read", "unread", "delete"]
+    action: Literal["read", "unread", "delete", "category"]
     ids: list[int] = Field(default_factory=list, max_length=1000)
     sender: Optional[str] = Field(None, max_length=64)
     all: bool = False
+    category: Optional[CategoryKey] = None
 
 
 @app.post("/dashboard/api/messages/bulk")
@@ -805,6 +851,8 @@ def bulk_messages(payload: BulkMessageAction, identity: DashboardUser):
         raise HTTPException(status_code=400, detail="Specify ids, sender, or all")
     if payload.action == "delete" and payload.all:
         raise HTTPException(status_code=400, detail="Deleting every message at once is not supported; use retention settings")
+    if payload.action == "category" and not payload.category:
+        raise HTTPException(status_code=400, detail="Pick a category to sort these messages into")
     if payload.action == "delete":
         # A sender match can span every message from that sender, so cap what one request may delete
         if payload.ids:
@@ -814,6 +862,9 @@ def bulk_messages(payload: BulkMessageAction, identity: DashboardUser):
         target = f"conversation {payload.sender}" if payload.sender else f"{count} message(s)"
         capped = f" (capped at {MAX_BULK_DELETE_ROWS}; the rest remain)" if payload.sender and count >= MAX_BULK_DELETE_ROWS else ""
         db.record_log(settings, "INFO", "Messages deleted", f"Deleted {target} ({count} total){capped} by {actor(identity)}")
+    elif payload.action == "category":
+        count = db.update_messages(settings, "category", payload.ids or None, payload.sender, payload.all, category=payload.category)
+        db.record_log(settings, "INFO", "Messages re-sorted", f"{count} message(s) set to {CATEGORY_LABELS[payload.category]} by {actor(identity)}")
     else:
         count = db.update_messages(settings, payload.action, payload.ids or None, payload.sender, payload.all)
     broker.publish("messages_changed", {"action": payload.action, "count": count})
@@ -830,6 +881,100 @@ def resend_message(message_id: int, background_tasks: BackgroundTasks, identity:
     return {"queued": True}
 
 
+# ---------------------------------------------------------------- dashboard: sorting messages
+
+def validate_match_patterns(value: str) -> str:
+    """Patterns are comma-separated substrings or /regex/. Compile them here so a broken
+    pattern never reaches matching at request time. The length limit matches the one applied
+    when a pattern is actually run, so a stored rule always behaves as written."""
+    for pattern in re.split(r"[,\n]+", value):
+        pattern = pattern.strip()
+        if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
+            inner = pattern[1:-1]
+            if len(inner) > MAX_PATTERN_LENGTH:
+                raise ValueError(f"Regular expression {pattern} is too long (max {MAX_PATTERN_LENGTH} characters)")
+            if is_catastrophic_pattern(inner):
+                raise ValueError(f"Unsafe regular expression {pattern}: a repeated group with a quantifier can hang on long messages")
+            try:
+                re.compile(inner)
+            except re.error as error:
+                raise ValueError(f"Invalid regular expression {pattern}: {error}") from error
+            # The text heuristic above only catches a quantifier written inside the group; a pattern
+            # that still cannot match the probe input in time is refused as well.
+            if pattern_is_too_slow(inner):
+                raise ValueError(f"Unsafe regular expression {pattern}: matching it takes too long on a long message")
+    return value.strip()
+
+
+class PreviewPayload(BaseModel):
+    sender: str = Field(..., min_length=1, max_length=64)
+    message: str = Field(..., min_length=1, max_length=5000)
+    device_name: Optional[str] = Field(None, max_length=120)
+
+
+@app.get("/dashboard/api/categories")
+def get_categories(_: DashboardUser):
+    """How many messages sit in each category."""
+    return db.category_counts(settings)
+
+
+class CategoryPayload(BaseModel):
+    category: CategoryKey
+
+
+@app.post("/dashboard/api/messages/{message_id}/category")
+def set_message_category(message_id: int, payload: CategoryPayload, identity: DashboardUser):
+    """Set a category by hand. A hand-set category is never overwritten by a rule or the auto-sorter."""
+    if not db.get_message(settings, message_id):
+        raise HTTPException(status_code=404, detail="Message not found")
+    db.update_messages(settings, "category", [message_id], category=payload.category)
+    db.record_log(settings, "INFO", "Message re-sorted", f"Message #{message_id} set to {CATEGORY_LABELS[payload.category]} by {actor(identity)}")
+    broker.publish("category_changed", {"message_id": message_id, "category": payload.category})
+    return serialize_message(db.get_message(settings, message_id))
+
+
+class CategoryRuleIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    enabled: bool = True
+    match_sender: str = Field("", max_length=500)
+    match_body: str = Field("", max_length=500)
+    category: CategoryKey
+
+    @field_validator("match_sender", "match_body")
+    @classmethod
+    def check_regex(cls, value: str) -> str:
+        return validate_match_patterns(value)
+
+
+@app.get("/dashboard/api/category-rules")
+def get_category_rules(_: DashboardUser):
+    return db.list_category_rules(settings)
+
+
+@app.post("/dashboard/api/category-rules", status_code=201)
+def create_category_rule(data: CategoryRuleIn, identity: DashboardUser):
+    rule_id = db.save_category_rule(settings, data.model_dump())
+    db.record_log(settings, "INFO", "Sorting rule added", f"\"{data.name}\" → {CATEGORY_LABELS[data.category]} by {actor(identity)}")
+    return next(r for r in db.list_category_rules(settings) if r["id"] == rule_id)
+
+
+@app.put("/dashboard/api/category-rules/{rule_id}")
+def update_category_rule(rule_id: int, data: CategoryRuleIn, identity: DashboardUser):
+    if not any(r["id"] == rule_id for r in db.list_category_rules(settings)):
+        raise HTTPException(status_code=404, detail="Sorting rule not found")
+    db.save_category_rule(settings, data.model_dump(), rule_id)
+    db.record_log(settings, "INFO", "Sorting rule updated", f"\"{data.name}\" → {CATEGORY_LABELS[data.category]} by {actor(identity)}")
+    return next(r for r in db.list_category_rules(settings) if r["id"] == rule_id)
+
+
+@app.delete("/dashboard/api/category-rules/{rule_id}")
+def remove_category_rule(rule_id: int, identity: DashboardUser):
+    if not db.delete_category_rule(settings, rule_id):
+        raise HTTPException(status_code=404, detail="Sorting rule not found")
+    db.record_log(settings, "INFO", "Sorting rule removed", f"Rule #{rule_id} removed by {actor(identity)}")
+    return {"ok": True}
+
+
 def _csv_safe(value: Any) -> Any:
     # Neutralize spreadsheet formula injection (cells starting with = + - @)
     if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t", "\r"):
@@ -843,20 +988,39 @@ def export_messages(
     q: Optional[str] = Query(None, max_length=200),
     device: Optional[str] = Query(None, max_length=120),
     sender: Optional[str] = Query(None, max_length=64),
+    category: Optional[CategoryKey] = Query(None),
 ):
-    rows = db.iter_messages_for_export(settings, q, device, sender)
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(["id", "received_at", "sender", "device_name", "message", "otp_code", "client_ip", "is_read"])
-    for m in rows:
-        writer.writerow([_csv_safe(v) for v in (
-            m["id"], m["received_at"], m["sender"], m["device_name"] or "", m["message"],
-            extract_otp(m["message"]) or "", m["client_ip"] or "", int(bool(m["is_read"])),
-        )])
-    db.record_log(settings, "INFO", "Messages exported", f"{len(rows)} message(s) exported as CSV by {actor(identity)}")
+    rows = db.iter_messages_for_export(settings, q, device, sender, category)
+    header = ["id", "received_at", "sender", "device_name", "message", "otp_code", "client_ip", "is_read", "category"]
+    exported = 0
+
+    def stream():
+        # Chunked so a large archive never sits in memory as one string; the log is written once the
+        # last row has actually reached the client.
+        nonlocal exported
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(header)
+        pending = 1
+        for m in rows:
+            writer.writerow([_csv_safe(v) for v in (
+                m["id"], m["received_at"], m["sender"], m["device_name"] or "", m["message"],
+                extract_otp(m["message"]) or "", m["client_ip"] or "", int(bool(m["is_read"])), m.get("category", "other"),
+            )])
+            exported += 1
+            pending += 1
+            if pending >= 200:
+                yield buffer.getvalue()
+                buffer = io.StringIO()
+                writer = csv.writer(buffer)
+                pending = 0
+        if pending:
+            yield buffer.getvalue()
+        db.record_log(settings, "INFO", "Messages exported", f"{exported} message(s) exported as CSV by {actor(identity)}")
+
     filename = f"sms-export-{time.strftime('%Y%m%d-%H%M%S')}.csv"
-    return Response(
-        content=buffer.getvalue(),
+    return StreamingResponse(
+        stream(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
@@ -900,6 +1064,117 @@ def remove_device(identity: DashboardUser, device: str = Query(..., max_length=1
     db.record_log(settings, "INFO", "Device removed", f"{device} removed by {actor(identity)}")
     broker.publish("device_removed", {"device_name": device})
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- dashboard: phone watch
+
+class WatchRuleIn(BaseModel):
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+
+    name: str = Field(..., min_length=1, max_length=80)
+    device: Optional[str] = Field(None, max_length=120)
+    metric: str
+    operator: Literal["below", "above"] = "below"
+    threshold: float = Field(0.0, ge=0)
+    require_not_charging: bool = False
+    channels: list[str] = Field(default_factory=list, max_length=20)
+    repeat_minutes: int = Field(0, ge=0, le=1440)
+    notify_recovery: bool = True
+    enabled: bool = True
+
+    @field_validator("metric")
+    @classmethod
+    def check_metric(cls, value: str) -> str:
+        if value not in WATCH_METRICS:
+            raise ValueError(f"Unknown metric {value}")
+        return value
+
+    @model_validator(mode="after")
+    def check_threshold_range(self) -> "WatchRuleIn":
+        spec = WATCH_METRICS[self.metric]
+        if spec.get("numeric") and not (spec.get("min", 0) <= self.threshold <= spec.get("max", 100)):
+            raise ValueError(f"{spec['label']} must be between {spec['min']} and {spec['max']}")
+        return self
+
+
+def validate_watch_rule(data: WatchRuleIn) -> None:
+    spec = WATCH_METRICS[data.metric]
+    if not spec.get("numeric") and data.operator != "below":
+        raise HTTPException(status_code=422, detail=f"{spec['label']} has no threshold to compare against")
+    known = {BUILTIN_EMAIL_ID} | {str(c["id"]) for c in db.list_channels(settings)}
+    unknown = [c for c in data.channels if c not in known]
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown channel(s): {', '.join(unknown)}")
+    if data.device:
+        names = {d["name"] for d in db.list_devices(settings)}
+        if data.device not in names:
+            raise HTTPException(status_code=422, detail=f"No phone named {data.device} is registered yet")
+
+
+def watch_rule_view(rule: dict) -> dict:
+    """Attach the current reading for each phone so the dashboard can show the dial live."""
+    devices = [device_view(d) for d in db.list_devices(settings)]
+    readings = []
+    for device in devices:
+        if rule["device"] and rule["device"] != device["device_name"]:
+            continue
+        tripped, value = current_value(rule, device)
+        readings.append({"device_name": device["device_name"], "value": value, "tripped": tripped})
+    return {**rule, "readings": readings, "sentence": describe_rule(rule, settings)}
+
+
+@app.get("/dashboard/api/watch-metrics")
+def get_watch_metrics(_: DashboardUser):
+    return {"metrics": WATCH_METRICS, "presets": PRESETS}
+
+
+@app.get("/dashboard/api/watch-rules")
+def get_watch_rules(_: DashboardUser):
+    return [watch_rule_view(r) for r in db.list_watch_rules(settings)]
+
+
+@app.post("/dashboard/api/watch-rules", status_code=201)
+def create_watch_rule(data: WatchRuleIn, identity: DashboardUser):
+    if len(db.list_watch_rules(settings)) >= MAX_WATCH_RULES:
+        raise HTTPException(status_code=409, detail=f"There are already {MAX_WATCH_RULES} watch alerts. Delete one before adding another.")
+    validate_watch_rule(data)
+    rule_id = db.save_watch_rule(settings, data.model_dump())
+    rule = db.get_watch_rule(settings, rule_id)
+    db.record_log(settings, "INFO", "Watch alert added", f"{describe_rule(rule, settings)} by {actor(identity)}")
+    return watch_rule_view(rule)
+
+
+@app.put("/dashboard/api/watch-rules/{rule_id}")
+def update_watch_rule(rule_id: int, data: WatchRuleIn, identity: DashboardUser):
+    if not db.get_watch_rule(settings, rule_id):
+        raise HTTPException(status_code=404, detail="Watch alert not found")
+    validate_watch_rule(data)
+    db.save_watch_rule(settings, data.model_dump(), rule_id)
+    rule = db.get_watch_rule(settings, rule_id)
+    db.record_log(settings, "INFO", "Watch alert updated", f"{describe_rule(rule, settings)} by {actor(identity)}")
+    return watch_rule_view(rule)
+
+
+@app.delete("/dashboard/api/watch-rules/{rule_id}")
+def remove_watch_rule(rule_id: int, identity: DashboardUser):
+    rule = db.get_watch_rule(settings, rule_id)
+    if not rule or not db.delete_watch_rule(settings, rule_id):
+        raise HTTPException(status_code=404, detail="Watch alert not found")
+    db.record_log(settings, "INFO", "Watch alert removed", f"\"{rule['name']}\" removed by {actor(identity)}")
+    return {"ok": True}
+
+
+@app.post("/dashboard/api/watch-rules/preview")
+def preview_watch_rule(data: WatchRuleIn, _: DashboardUser):
+    """Check a condition against the latest heartbeat of each matching phone. Nothing is sent."""
+    validate_watch_rule(data)
+    devices = [device_view(d) for d in db.list_devices(settings)]
+    targets = [d for d in devices if not data.device or d["device_name"] == data.device]
+    rule = data.model_dump()
+    readings = [{"device_name": d["device_name"], "value": current_value(rule, d)[1],
+                 "tripped": current_value(rule, d)[0]} for d in targets]
+    channels = [channel["name"] for channel in resolve_channels(settings, rule["channels"])]
+    return {"sentence": describe_rule(rule, settings), "readings": readings, "channels_sent": channels}
 
 
 # ---------------------------------------------------------------- dashboard: logs & settings
@@ -1076,6 +1351,7 @@ class RuleIn(BaseModel):
     match_sender: str = Field("", max_length=500)
     match_body: str = Field("", max_length=500)
     match_device: str = Field("", max_length=500)
+    match_category: str = Field("", max_length=20)
     otp_only: bool = False
     action: Literal["forward", "drop"] = "forward"
     channel_ids: list[str] = Field(default_factory=list, max_length=20)
@@ -1083,27 +1359,19 @@ class RuleIn(BaseModel):
     @field_validator("match_sender", "match_body", "match_device")
     @classmethod
     def check_regex(cls, value: str) -> str:
-        for pattern in re.split(r"[,\n]+", value):
-            pattern = pattern.strip()
-            if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
-                inner = pattern[1:-1]
-                if is_catastrophic_pattern(inner):
-                    raise ValueError(f"Unsafe regular expression {pattern}: a repeated group with a quantifier can hang on long messages")
-                try:
-                    re.compile(inner)
-                except re.error as error:
-                    raise ValueError(f"Invalid regular expression {pattern}: {error}") from error
-        return value.strip()
+        return validate_match_patterns(value)
+
+    @field_validator("match_category")
+    @classmethod
+    def check_category(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value and value not in CATEGORY_KEYS:
+            raise ValueError(f"Unknown category {value}")
+        return value
 
 
 class ReorderPayload(BaseModel):
     ids: list[int] = Field(..., max_length=500)
-
-
-class PreviewPayload(BaseModel):
-    sender: str = Field(..., min_length=1, max_length=64)
-    message: str = Field(..., min_length=1, max_length=5000)
-    device_name: Optional[str] = Field(None, max_length=120)
 
 
 def validate_rule_channels(data: RuleIn) -> None:
@@ -1154,11 +1422,15 @@ def reorder_rules(payload: ReorderPayload, _: DashboardUser):
 
 @app.post("/dashboard/api/rules/preview")
 def preview_rules(payload: PreviewPayload, _: DashboardUser):
-    """Show which rule and channels a hypothetical SMS would be routed to."""
+    """Show which rule and channels a hypothetical SMS would be routed to, and how it would be sorted."""
     decision = resolve_destinations(settings, payload.sender, payload.message, payload.device_name)
     names = {BUILTIN_EMAIL_ID: builtin_email_channel(settings)["name"]}
     names.update({str(c["id"]): c["name"] for c in db.list_channels(settings)})
-    return {**decision, "channels": [names.get(c, c) for c in decision["channel_ids"]]}
+    return {
+        **decision,
+        "channels": [names.get(c, c) for c in decision["channel_ids"]],
+        "category_label": CATEGORY_LABELS.get(decision.get("category"), "Unsorted"),
+    }
 
 
 # ---------------------------------------------------------------- pages

@@ -18,9 +18,15 @@
 | Crash via NaN/Infinity | `allow_inf_nan=False`; custom 422 handler never echoes input | `HeartbeatPayload`, `validation_error_handler` |
 | Email header injection via sender | Whitespace/CRLF collapsed in headers | `_header_safe` |
 | CSV formula injection | Cells starting with `= + - @` prefixed with `'` | `_csv_safe` |
-| Secrets leaking to browser/logs | Write-only secrets; Telegram token redacted from errors | `public_settings`, `masked_config`, `channels.send` |
+| Secrets leaking to browser/logs | Write-only secrets; Telegram token redacted from errors; outbound channel logs name only the host, never the path (bot tokens and webhook URLs live in the path) | `public_settings`, `masked_config`, `channels.send`, `channels._http` |
 | Phone telemetry leak via public health | Tunnel callers without dashboard access get only `{"status"}` | `get_health` |
 | Duplicate SMS from app retries | Forwarding runs after the response | `BackgroundTasks` |
+| Hang via a catastrophic rule regex | Patterns are compiled and length-capped when saved; a quantified group written inside a repeated group is refused outright, and any pattern that cannot match a worst-case input within 2 s (probed in a killable subprocess) is refused too. Matching skips patterns the heuristic flags | `validate_match_patterns`, `is_catastrophic_pattern`, `pattern_is_too_slow`, `matches_text` |
+| Unconfigured relay accepts SMS | Ingestion is fail-closed: with no `SMS_API_TOKEN` and no CF Access service-token pair, every `/api/sms` and `/api/heartbeat` request gets 401 rather than being waved through | `verify_ingestion_auth` |
+| Settings write to an arbitrary file | `db_path` must resolve inside the directory the relay runs from, so the dashboard cannot point SQLite at a path outside it | `validate_db_path` |
+| SMTP test leaks the stored password | Testing a host other than the saved one requires that host's own password; plaintext login with a password is refused; the target passes the same SSRF address check as notification channels | `send_test_email`, `channels.target_is_allowed` |
+| Alert flood from watch rules | Rule count capped (40), channels per rule capped (20), repeats throttled by `repeat_minutes`, alerts only fire on state transitions | `MAX_WATCH_RULES`, `WatchRuleIn`, `check_watch_rules` |
+| Forged log/email lines from a compromised phone | Heartbeat and SMS text fields (device name, signal status, charge type, sender) have newlines/control characters collapsed to spaces | `_one_line` in `main.py`, `_header_safe` in `app/channels.py` |
 
 ## Known gaps
 
@@ -63,6 +69,13 @@ Run against a temp copy (see CLAUDE.md) started with
 | Channel test → `https://127.0.0.1/h` with `allow_lan_outbound=true` | 400 "Blocked" (loopback always) |
 | Bad-token burst from one peer with rotating `X-Forwarded-For` | 429 (keyed on real peer; XFF ignored) |
 | Dashboard route, local peer, `Host: not-my-machine.local` (not in allowlist) | 403 |
+| `POST /dashboard/api/watch-rules` without `X-SMS-Relay` | 403 |
+| Watch rule with `"threshold": Infinity` or a threshold outside the metric's range | 422 |
+| 41st watch rule | 409 |
+| Sorting rule with `match_body: "/(a+)+$/"` | 422 |
+| Heartbeat with `device_name` containing `\n` | 200, name stored as one line |
+| Watch alert whose channel is `https://127.0.0.1:9` | logged "Blocked ... internal", never sent |
+| `GET /dashboard/api/messages?category=spam' OR 1=1--` | 422 (Literal, not SQL) |
 
 JWT unit test: sign tokens with a local RSA key, stub `access._jwk_clients[issuer]` with an
 object whose `get_signing_key_from_jwt` returns the public key, and check valid → accept;

@@ -11,7 +11,9 @@ The short version is in `CLAUDE.md`. This file explains the patterns with exampl
 | `app/database.py` | Schema, migrations, every SQL query |
 | `app/access.py` | Cloudflare Access JWT verification, admin session cookies |
 | `app/channels.py` | Channel type specs, config validation/masking, senders |
-| `app/routing.py` | Rule matching, destination resolution, dispatch, alerts |
+| `app/routing.py` | Rule matching, destination resolution, dispatch, alerts, channel id → channel row |
+| `app/categorize.py` | Built-in message classification (important/bank/spam/low/other) and the category keys |
+| `app/watch.py` | Heartbeat-driven alerts: metric specs, presets, rule evaluation, firing |
 | `app/events.py` | SSE broker (`broker.publish`) |
 | `app/otp.py` | Verification-code detection |
 | `static/` | Vanilla JS dashboard (`app.js`, `charts.js`), CSS, PWA files |

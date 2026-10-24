@@ -349,6 +349,20 @@ button.letter-from:hover { color: var(--air-blue); text-decoration: underline; }
 .letter:hover .letter-actions, .letter:focus-within .letter-actions { opacity: 1; }
 .load-more { display: flex; justify-content: center; padding: 18px; }
 
+/* ------------------------------------------------------------------ categories */
+.cat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cat-chips button { border: 1px solid var(--rule); border-radius: 999px; padding: 8px 12px; background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.cat-chips button:hover { border-color: var(--ink-2); color: var(--ink); }
+.cat-chips button.active { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.cat-chips .chip-count { color: var(--ink-3); font-weight: 700; }
+.cat-chips button.active .chip-count { color: var(--paper); opacity: 0.65; }
+/* A category is a stamp on the letter: colour alone never carries the meaning, the glyph does. */
+.cat-stamp { display: inline-flex; align-items: center; gap: 6px; padding: 8px 11px; border: 1px solid var(--rule-strong); border-radius: 6px; background: transparent; color: var(--ink-2); font-size: 12px; font-weight: 650; }
+.cat-stamp:hover { border-color: var(--ink-2); color: var(--ink); }
+.cat-stamp.attention { border-color: var(--air-blue); color: var(--air-blue); background: var(--air-blue-soft); }
+.cat-stamp.junk { border-color: var(--air-red); color: var(--air-red); background: var(--air-red-soft); }
+.cat-stamp.quiet { border-style: dashed; }
+
 /* ------------------------------------------------------------------ phone view */
 .phone-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: end; padding-bottom: 22px; border-bottom: 1px solid var(--rule); }
 .phone-head h1 { font-size: clamp(39px, 7vw, 76px); line-height: 0.95; letter-spacing: -0.035em; overflow-wrap: anywhere; }
@@ -444,8 +458,49 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .try h2 { font-size: var(--t-xl); }
 .try > p { color: var(--ink-2); margin-top: 4px; }
 .try-fields { display: grid; grid-template-columns: 1fr 2.4fr auto auto; gap: 12px; align-items: end; margin-top: 8px; }
-.try-result { margin-top: 12px; min-height: 1.5em; color: var(--ink-2); font-size: var(--t-md); }
+.try-result { margin-top: 12px; display: grid; gap: 8px; color: var(--ink-2); font-size: var(--t-md); }
+.try-result:empty { display: none; }
+.try-line { display: flex; align-items: center; gap: 9px; }
+.try-line .i { flex: none; color: var(--ink-3); }
 .try-result b { color: var(--ink); }
+
+/* ------------------------------------------------------------------ rules: phone watch and sorting */
+.rule-block { margin-top: 30px; padding: 24px 0 34px; border-top: 1px solid var(--rule); }
+.block-head { display: grid; gap: 8px; margin-bottom: 16px; }
+.block-head h2 { font-size: var(--t-xl); }
+.block-head p { color: var(--ink-2); max-width: 62ch; }
+.watch-list { display: grid; gap: 12px; }
+.watch-card { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); }
+.watch-card.tripped { border-color: var(--air-red); background: color-mix(in srgb, var(--air-red-soft) 50%, var(--sheet)); }
+.watch-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.watch-name { font: 700 var(--t-md)/1.25 var(--display); }
+.watch-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); font-weight: 700; color: var(--ink-3); }
+.watch-state.ok { color: var(--good-ink); }
+.watch-state.tripped { color: var(--air-red); }
+.watch-says { color: var(--ink-2); font-size: 13.5px; max-width: 66ch; }
+.watch-says b { color: var(--ink); font-weight: 650; }
+.readings { display: grid; gap: 8px; }
+.reading { display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.reading-name { color: var(--ink-2); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The dial is the one loud device here: where the reading sits relative to the threshold. */
+.dial { width: 100%; height: 26px; }
+.dial .dial-track { fill: var(--sheet-2); }
+.dial .dial-fill { fill: var(--series-1); }
+.dial .dial-mark { stroke: var(--ink-3); stroke-width: 1.5; }
+.reading.tripped .dial-fill { fill: var(--critical); }
+.reading-value { font: 650 var(--t-sm)/1 var(--code); }
+.reading.tripped .reading-value { color: var(--air-red); }
+.watch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.preset-row button { border: 1px solid var(--rule-strong); border-radius: 999px; padding: 6px 12px; background: var(--sheet); color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.preset-row button:hover { border-color: var(--air-blue); color: var(--air-blue); background: var(--air-blue-soft); }
+.sort-rule { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); }
+.sort-rule.off { opacity: 0.6; }
+.sort-rule .rule-name { font-weight: 650; }
+.sort-rule .rule-desc { color: var(--ink-2); font-size: var(--t-sm); }
+.sort-summary { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 16px; }
+.sort-tally { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-xs); color: var(--ink-2); }
+.sort-tally strong { font: 750 var(--t-md)/1 var(--display); color: var(--ink); }
 
 /* ------------------------------------------------------------------ activity */
 .volume { margin-bottom: 26px; padding: 16px 18px 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); }
@@ -572,6 +627,9 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .letter-actions { opacity: 1; position: static; grid-column: 2; justify-content: flex-start; margin: 6px 0 0 -6px; background: none; }
   .flow { grid-template-columns: minmax(0, 1fr); }
   .try-fields, .field-row { grid-template-columns: minmax(0, 1fr); }
+  .rule-block { margin-top: 22px; padding: 18px 0 26px; }
+  .watch-card { grid-template-columns: minmax(0, 1fr); }
+  .reading { grid-template-columns: 100px minmax(0, 1fr) auto; gap: 8px; }
   .log { grid-template-columns: 48px 12px minmax(0, 1fr); gap: 8px; }
   .day h2 { top: 54px; }
   .toasts { bottom: calc(80px + env(safe-area-inset-bottom)); right: 16px; width: calc(100vw - 32px); }

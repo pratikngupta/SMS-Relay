@@ -2,6 +2,7 @@ import logging
 import smtplib
 from email.message import EmailMessage
 
+from .channels import target_is_allowed
 from .config import Settings
 
 logger = logging.getLogger("sms_gateway")
@@ -57,6 +58,19 @@ def send_test_email(
         return False, "Forwarding email address is required. Please enter a recipient address."
     if not smtp_host:
         return False, "SMTP host is required (e.g. smtp.mail.me.com or smtp.gmail.com)."
+
+    # A test request may name a different host, but it must bring its own password: otherwise the
+    # relay logs in to an attacker-chosen server with the operator's stored credential. The target
+    # is also checked against the same SSRF rules the notification channels use.
+    sends_stored_password = smtp_username and not (override_smtp_password and override_smtp_password != "")
+    if sends_stored_password and smtp_host.strip().lower() != settings.smtp_host.strip().lower():
+        return False, "Testing a different SMTP host requires that host's password; the saved password is not sent elsewhere."
+    if smtp_username and smtp_password and not smtp_use_tls:
+        return False, "SMTP login over a plaintext connection is refused. Enable TLS for the test."
+    try:
+        target_is_allowed(smtp_host, smtp_port, bool(getattr(settings, "allow_lan_outbound", False)))
+    except RuntimeError as error:
+        return False, str(error)
 
     recipients = [
         addr.strip()

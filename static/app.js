@@ -1,11 +1,11 @@
-import { barChart, lineChart, sparkline } from "./charts.js?v=7";
+import { barChart, lineChart, sparkline } from "./charts.js?v=10";
 
 const API = "/dashboard/api";
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-const VIEWS = ["inbox", "phone", "routing", "activity", "settings"];
-const VIEW_ALIASES = { phones: "phone", forwarding: "routing" }; // old bookmarks
+const VIEWS = ["inbox", "phone", "rules", "activity", "settings"];
+const VIEW_ALIASES = { phones: "phone", forwarding: "rules", routing: "rules", alerts: "rules", watch: "rules" }; // old bookmarks
 const PAGE_SIZE = 50;
 const CODE_TTL_SECONDS = 10 * 60; // most one-time codes expire within 10 minutes
 
@@ -19,6 +19,8 @@ const state = {
   device: "",
   q: "",
   unreadOnly: false,
+  category: "", // inbox filter: "" = every category
+  categories: [],
   messages: [],
   hasMore: false,
   devices: [],
@@ -31,6 +33,9 @@ const state = {
   channels: [],
   channelTypes: {},
   rules: [],
+  watchRules: [],
+  watchMetrics: null,
+  sortRules: [],
   logs: [],
   logLevel: "",
   logQ: "",
@@ -175,6 +180,12 @@ function confirmDialog(title, text, confirmLabel = "Delete") {
 
 const webhookUrl = () => `${location.origin}/api/sms`;
 
+// Chrome routes Esc through the form rather than the dialog, and every modal's submit handler
+// prevents the default — so the dialog has to be closed by hand.
+$("#modal").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") $("#modal").close();
+});
+
 // ------------------------------------------------------------------ auth
 
 function showLogin(detail) {
@@ -244,7 +255,7 @@ function applyTheme(theme) {
   renderPhoneStrip();
   if (state.view === "activity") renderVolume();
   if (state.view === "phone") loadHistory();
-  if (state.view === "routing") drawWires();
+  if (state.view === "rules") drawWires();
 }
 $("#themeToggle").addEventListener("click", () => applyTheme(THEMES[(THEMES.indexOf(document.documentElement.dataset.theme || "") + 1) % THEMES.length]));
 $("#themeSelect").addEventListener("change", (e) => applyTheme(e.target.value));
@@ -266,7 +277,7 @@ function setView(view) {
   }
   for (const section of $$(".view")) section.classList.toggle("active", section.id === `view-${view}`);
   if (view === "phone") { renderPhone(); loadHistory(); }
-  if (view === "routing") loadForwarding();
+  if (view === "rules") { loadForwarding(); loadAlerts(); }
   if (view === "activity") { loadLogs(); renderVolume(); }
   if (view === "settings") loadSettings();
   window.scrollTo({ top: 0 });
@@ -324,7 +335,7 @@ async function loadDevices() {
     renderDeviceOptions();
     renderPhoneStrip();
     if (state.view === "phone") { renderPhone(); loadHistory(); }
-    if (state.view === "routing" && state.channels.length) renderRoutingFlow();
+    if (state.view === "rules" && state.channels.length) renderRoutingFlow();
   } catch (error) { toastError(error); }
 }
 
@@ -351,6 +362,8 @@ function renderPhoneStrip() {
     return;
   }
   const network = d.network_connection_mode === "Wi-Fi" ? "wifi" : "signal";
+  const watchTripped = state.watchRules.filter((rule) => rule.enabled
+    && (rule.readings || []).some((r) => r.tripped && r.device_name === d.device_name));
   strip.innerHTML = `
     <div>
       <div class="strip-name"><h2>${escapeHtml(d.device_name)}</h2>${statusPill(d)}${phoneSwitcher("stripPhoneSelect")}</div>
@@ -359,6 +372,7 @@ function renderPhoneStrip() {
         <span class="strip-fact${d.signal_status === "Connected" ? "" : " warn"}">${icon(network)}<strong>${escapeHtml(d.network_connection_mode)}</strong>${d.signal_status === "Connected" ? "" : "no signal"}</span>
         <span class="strip-fact${d.service_enabled ? "" : " warn"}"><strong>${d.service_enabled ? "Forwarding on" : "Forwarding paused"}</strong></span>
         <span class="strip-fact${d.status === "offline" ? " warn" : ""}">Checked in <strong>${timeTag(d.last_seen)}</strong></span>
+        ${watchTripped.length ? `<span class="strip-fact warn">${icon("alert")}<strong>${watchTripped.length} watch ${watchTripped.length === 1 ? "alert" : "alerts"} tripped</strong></span>` : ""}
       </div>
     </div>
     <div class="strip-spark"><div class="chart" id="stripSpark"></div><span>Battery over the last 24 hours</span></div>`;
@@ -608,6 +622,7 @@ function messageQuery(extra = {}) {
   if (state.device) params.set("device", state.device);
   if (state.selectedSender) params.set("sender", state.selectedSender);
   if (state.unreadOnly) params.set("unread", "true");
+  if (state.category) params.set("category", state.category);
   for (const [k, v] of Object.entries(extra)) params.set(k, v);
   return params.toString();
 }
@@ -684,6 +699,12 @@ function deliveryTrail(deliveries) {
   ].join("");
 }
 
+function categoryStamp(m) {
+  const meta = CATEGORY_META[m.category] || CATEGORY_META.other;
+  const byHand = m.category_source === "manual" ? ' <span class="faint">by you</span>' : "";
+  return `<button class="cat-stamp ${meta.tone}" type="button" data-category-set="${m.id}" title="Change how this message is sorted">${icon(meta.icon)}${escapeHtml(meta.label)}${byHand}</button>`;
+}
+
 function messageHtml(m) {
   const showSender = state.selectedSender === null;
   const date = new Date(m.received_ts * 1000);
@@ -694,6 +715,7 @@ function messageHtml(m) {
         <div class="letter-top">
           ${showSender ? `<button class="letter-from" data-open-sender="${escapeHtml(m.sender)}" type="button">${escapeHtml(m.sender)}</button>` : ""}
           <span class="letter-time">${m.is_read ? "" : '<span class="sr-only">Unread, </span>'}${timeTag(m.received_ts)}</span>
+          ${categoryStamp(m)}
         </div>
         ${m.otp_code ? `<button class="otp" type="button" data-copy="${escapeHtml(m.otp_code)}" aria-label="Copy code ${escapeHtml(m.otp_code)}"><span class="digits">${escapeHtml(m.otp_code)}</span><span class="hint">${icon("copy")}Copy</span></button>` : ""}
         <div class="letter-body">${escapeHtml(m.message)}</div>
@@ -714,7 +736,7 @@ function messageHtml(m) {
 function renderThread() {
   const conv = state.conversations.find((c) => c.sender === state.selectedSender);
   $("#threadTitle").textContent = state.selectedSender ?? "All messages";
-  const filters = [state.device && `from ${state.device}`, state.q && `matching “${state.q}”`, state.unreadOnly && "unread only"].filter(Boolean);
+  const filters = [state.device && `from ${state.device}`, state.q && `matching “${state.q}”`, state.unreadOnly && "unread only", state.category && `sorted as ${categoryLabel(state.category)}`].filter(Boolean);
   const count = conv ? `${conv.count} ${conv.count === 1 ? "message" : "messages"}` : "";
   $("#threadSub").textContent = [count, ...filters].filter(Boolean).join(", ");
   $("#deleteConversation").hidden = state.selectedSender === null;
@@ -739,6 +761,12 @@ $("#thread").addEventListener("click", async (event) => {
     return loadMessages();
   }
   if (event.target.closest("#loadMore")) return loadMessages({ append: true });
+  const stamp = event.target.closest("[data-category-set]");
+  if (stamp) {
+    const message = state.messages.find((m) => m.id === Number(stamp.dataset.categorySet));
+    if (message) categoryModal(message);
+    return;
+  }
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const id = Number(button.closest(".letter").dataset.id);
@@ -774,7 +802,7 @@ const scheduleMarkRead = debounce(async () => {
 }, 1500);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleMarkRead(); });
 
-const refreshCounts = debounce(() => { loadConversations(); loadStats(); }, 300);
+const refreshCounts = debounce(() => { loadConversations(); loadStats(); loadCategories(); }, 300);
 
 $("#markAllRead").addEventListener("click", async () => {
   try {
@@ -894,7 +922,7 @@ function anchor(node, side, box) {
 function drawWires() {
   const flow = $("#flow");
   const svg = $("#flowWires");
-  if (state.view !== "routing" || getComputedStyle(svg).display === "none") return;
+  if (state.view !== "rules" || getComputedStyle(svg).display === "none") return;
   const box = flow.getBoundingClientRect();
   svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
   const wires = [];
@@ -1048,6 +1076,8 @@ function channelModal(channel = null) {
     }
   });
   form.addEventListener("submit", async (event) => {
+    // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
+    if (event.submitter && event.submitter.formMethod === "dialog") return;
     event.preventDefault();
     try {
       await api(channel ? `/channels/${channel.id}` : "/channels", { method: channel ? "PUT" : "POST", body: collect() });
@@ -1098,6 +1128,8 @@ function ruleModal(rule = null) {
   toggleChannels();
   for (const radio of form.elements.action) radio.addEventListener("change", toggleChannels);
   form.addEventListener("submit", async (event) => {
+    // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
+    if (event.submitter && event.submitter.formMethod === "dialog") return;
     event.preventDefault();
     const body = {
       name: form.elements.name.value.trim(),
@@ -1132,14 +1164,418 @@ $("#previewForm").addEventListener("submit", async (event) => {
       method: "POST",
       body: { sender: form.elements.sender.value, message: form.elements.message.value, device_name: form.elements.device_name.value || null },
     });
-    const code = result.otp ? ` It contains the code <b>${escapeHtml(result.otp)}</b>.` : "";
+    const code = result.otp ? ` It holds the code <b>${escapeHtml(result.otp)}</b>.` : "";
     const ruleText = result.rule ? `Rule <b>${escapeHtml(result.rule.name)}</b> catches it` : "No rule catches it, so it goes to your defaults";
-    if (result.rule?.action === "drop") out.innerHTML = `${ruleText} and keeps it in the inbox only.${code}`;
-    else if (!result.channels.length) out.innerHTML = `${ruleText}, but no channel that's turned on would get it. It's still saved to your inbox.${code}`;
-    else out.innerHTML = `${ruleText}: sent to ${listJoin(result.channels.map((c) => `<b>${escapeHtml(c)}</b>`))}.${code}`;
+    let route;
+    if (result.rule?.action === "drop") route = `${ruleText} and keeps it in the inbox only.`;
+    else if (!result.channels.length) route = `${ruleText}, but no channel that's turned on would get it. It's still saved to your inbox.`;
+    else route = `${ruleText}: sent to ${listJoin(result.channels.map((c) => `<b>${escapeHtml(c)}</b>`))}.`;
+    const by = result.category_source === "rule" ? "one of your sorting rules"
+      : result.category_source === "manual" ? "a category you set by hand"
+      : "the relay's own patterns";
+    const meta = CATEGORY_META[result.category] || CATEGORY_META.other;
+    out.innerHTML = `<span class="try-line">${icon("route")}${route}${code}</span>` +
+      `<span class="try-line">${icon(meta.icon)}Sorted as <b>${escapeHtml(result.category_label)}</b>, decided by ${by}.</span>`;
     highlightRoute(result);
   } catch (error) { out.textContent = error.message; }
 });
+
+// ------------------------------------------------------------------ alerts: phone watch and message sorting
+
+const CATEGORY_META = {
+  important: { label: "Important", icon: "alert", tone: "attention" },
+  bank: { label: "Bank", icon: "bank", tone: "attention" },
+  spam: { label: "Spam", icon: "ban", tone: "junk" },
+  low: { label: "Not important", icon: "sort", tone: "quiet" },
+  other: { label: "Unsorted", icon: "sort", tone: "quiet" },
+};
+const CATEGORY_KEYS = Object.keys(CATEGORY_META);
+const categoryLabel = (key) => CATEGORY_META[key]?.label ?? "Unsorted";
+
+async function loadAlerts() {
+  try {
+    if (!Object.keys(state.channelTypes).length) {
+      const [types, channels] = await Promise.all([api("/channel-types"), api("/channels")]);
+      state.channelTypes = types;
+      state.channels = channels;
+    }
+    const [metrics, watch, sort] = await Promise.all([
+      api("/watch-metrics"), api("/watch-rules"), api("/category-rules"),
+    ]);
+    state.watchMetrics = metrics;
+    state.watchRules = watch;
+    state.sortRules = sort;
+    renderWatch();
+    renderSortRules();
+    renderAlertBadge();
+  } catch (error) { toastError(error); }
+}
+
+async function loadCategories() {
+  try {
+    state.categories = await api("/categories");
+    renderCategoryChips();
+    renderSortSummary();
+  } catch (error) { toastError(error); }
+}
+
+const trippedWatch = () => state.watchRules.filter((rule) => (rule.readings || []).some((r) => r.tripped));
+
+function renderAlertBadge() {
+  const count = trippedWatch().length;
+  $("#navAlerts").textContent = count || "";
+}
+
+function flagWord(metric, value) {
+  if (metric === "signal") return String(value || "").toLowerCase() === "connected" ? "Connected" : "No signal";
+  if (metric === "charging") return value ? "Charging" : "Not charging";
+  return value ? "Forwarding on" : "Paused in the app";
+}
+
+function numberText(value) {
+  if (value === null || value === undefined) return "no reading yet";
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+/* The bar is where the phone is, the tick is where the alert fires. */
+function dialSvg(spec, rule, reading) {
+  if (!spec.numeric) {
+    const fill = reading.tripped ? "" : '<rect class="dial-fill" x="0" y="8" width="200" height="10" rx="5"/>';
+    return `<svg class="dial" viewBox="0 0 200 26" preserveAspectRatio="none" aria-hidden="true"><rect class="dial-track" x="0" y="8" width="200" height="10" rx="5"/>${fill}</svg>`;
+  }
+  const max = spec.max || 100;
+  const value = Math.max(0, Math.min(max, Number(reading.value ?? 0)));
+  const trigger = Math.max(0, Math.min(max, Number(rule.threshold)));
+  return `<svg class="dial" viewBox="0 0 200 26" preserveAspectRatio="none" aria-hidden="true">
+    <rect class="dial-track" x="0" y="8" width="200" height="10" rx="5"/>
+    <rect class="dial-fill" x="0" y="8" width="${(value / max) * 200}" height="10" rx="5"/>
+    <line class="dial-mark" x1="${(trigger / max) * 200}" y1="1" x2="${(trigger / max) * 200}" y2="25"/>
+  </svg>`;
+}
+
+function renderWatch() {
+  const presets = state.watchMetrics?.presets || [];
+  $("#watchPresets").innerHTML = presets.map((preset, i) =>
+    `<button type="button" data-preset="${i}">${escapeHtml(preset.name)}</button>`).join("");
+
+  const list = $("#watchList");
+  if (!state.watchRules.length) {
+    list.innerHTML = '<div class="empty"><strong>No watch alerts yet</strong>Pick a quick alert above or add your own. Each one is checked every time a phone checks in.</div>';
+    return;
+  }
+  list.innerHTML = state.watchRules.map((rule) => {
+    const spec = state.watchMetrics?.metrics[rule.metric] || { label: rule.metric, unit: "", numeric: false };
+    const readings = rule.readings || [];
+    const tripped = readings.some((r) => r.tripped);
+    const told = rule.channels.length ? listJoin(rule.channels.map(channelName)) : "only the activity log";
+    return `
+      <li class="watch-card${tripped ? " tripped" : ""}${rule.enabled ? "" : " off"}" data-id="${rule.id}">
+        <div class="watch-top">
+          <span class="watch-name">${escapeHtml(rule.name)}</span>
+          <span class="watch-state ${rule.enabled ? (tripped ? "tripped" : "ok") : ""}">${icon(rule.enabled ? (tripped ? "alert" : "check") : "bell")}${rule.enabled ? (tripped ? "Tripped now" : "OK") : "Off"}</span>
+          <div class="rule-tools">
+            <button class="btn sm" data-toggle-watch type="button">${rule.enabled ? "Turn off" : "Turn on"}</button>
+            <button class="icon-btn" data-edit-watch type="button" aria-label="Edit alert">${icon("edit")}</button>
+            <button class="icon-btn danger" data-delete-watch type="button" aria-label="Delete alert">${icon("trash")}</button>
+          </div>
+        </div>
+        <p class="watch-says">${escapeHtml(rule.sentence)}</p>
+        ${readings.length ? `<div class="readings">${readings.map((reading) => `
+          <div class="reading${reading.tripped ? " tripped" : ""}">
+            <span class="reading-name">${escapeHtml(reading.device_name)}</span>
+            ${dialSvg(spec, rule, reading)}
+            <span class="reading-value">${escapeHtml(spec.numeric ? `${numberText(reading.value)}${spec.unit}` : flagWord(rule.metric, reading.value))}</span>
+          </div>`).join("")}</div>` : '<div class="watch-meta">No phone matches this alert yet.</div>'}
+        <div class="watch-meta">${rule.repeat_minutes ? `Reminds you every ${rule.repeat_minutes} min while it stays tripped` : "Fires once, then waits for it to clear"} · tells ${escapeHtml(told)}</div>
+      </li>`;
+  }).join("");
+}
+
+function describeSortRule(rule) {
+  const conds = [];
+  if (rule.match_sender) conds.push(`the sender contains <b>${escapeHtml(rule.match_sender)}</b>`);
+  if (rule.match_body) conds.push(`the text contains <b>${escapeHtml(rule.match_body)}</b>`);
+  const when = conds.length ? `When ${listJoin(conds)}` : "Every message";
+  return `${when}, sort it as <b>${escapeHtml(categoryLabel(rule.category))}</b>.`;
+}
+
+function renderSortSummary() {
+  $("#sortSummary").innerHTML = (state.categories || []).map((c) =>
+    `<span class="sort-tally">${icon(CATEGORY_META[c.key]?.icon || "sort")}<strong>${c.count.toLocaleString()}</strong>${escapeHtml(c.label)}</span>`).join("");
+}
+
+function renderSortRules() {
+  const list = $("#sortRuleList");
+  if (!state.sortRules.length) {
+    list.innerHTML = '<li class="empty"><strong>No sorting rules yet</strong>The relay sorts every message with its own patterns. Add a rule when you want it to sort differently.</li>';
+    return;
+  }
+  list.innerHTML = state.sortRules.map((rule) => {
+    const meta = CATEGORY_META[rule.category] || CATEGORY_META.other;
+    return `
+      <li class="sort-rule${rule.enabled ? "" : " off"}" data-id="${rule.id}">
+        <span class="cat-stamp ${meta.tone}">${icon(meta.icon)}${escapeHtml(meta.label)}</span>
+        <div>
+          <div class="rule-name">${escapeHtml(rule.name)}${rule.enabled ? "" : ' <span class="faint">(off)</span>'}</div>
+          <div class="rule-desc">${describeSortRule(rule)}</div>
+        </div>
+        <div class="rule-tools">
+          <button class="icon-btn" data-edit-sort type="button" aria-label="Edit sorting rule">${icon("edit")}</button>
+          <button class="icon-btn danger" data-delete-sort type="button" aria-label="Delete sorting rule">${icon("trash")}</button>
+        </div>
+      </li>`;
+  }).join("");
+}
+
+function renderCategoryChips() {
+  const total = (state.categories || []).reduce((sum, c) => sum + c.count, 0);
+  const chip = (key, label, count) =>
+    `<button type="button" data-category="${escapeHtml(key)}" class="${state.category === key ? "active" : ""}">${escapeHtml(label)}${count ? ` <span class="chip-count">${count}</span>` : ""}</button>`;
+  $("#categoryChips").innerHTML = chip("", "All", total) + (state.categories || []).map((c) => chip(c.key, c.label, c.count)).join("");
+}
+$("#categoryChips").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-category]");
+  if (!button) return;
+  state.category = button.dataset.category || "";
+  for (const b of $$("#categoryChips button")) b.classList.toggle("active", b === button);
+  loadMessages();
+});
+
+function watchBody(form) {
+  return {
+    name: form.elements.name.value.trim(),
+    device: form.elements.device.value || null,
+    metric: form.elements.metric.value,
+    operator: form.elements.operator.value,
+    threshold: Number(form.elements.threshold.value || 0),
+    require_not_charging: form.elements.require_not_charging.checked,
+    channels: $$('input[name="channel"]:checked', form).map((c) => c.value),
+    repeat_minutes: Number(form.elements.repeat_minutes.value || 0),
+    notify_recovery: form.elements.notify_recovery.checked,
+    enabled: form.elements.enabled.checked,
+  };
+}
+
+function watchModal(rule = null) {
+  const metrics = state.watchMetrics?.metrics || {};
+  const r = rule || {
+    name: "", device: "", metric: "battery", operator: "below", threshold: 20,
+    require_not_charging: true, channels: [], repeat_minutes: 0, notify_recovery: true, enabled: true,
+  };
+  const modal = $("#modal");
+  modal.innerHTML = `
+    <form id="watchForm">
+      <div class="modal-head"><h2>${rule ? "Edit alert" : "Add an alert"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
+      <div class="modal-body">
+        <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(r.name)}" placeholder="Battery low on the work phone"></label>
+        <label class="field"><span>Phone</span><select class="select" name="device"><option value="">Any phone</option>${
+          [...new Set([...state.devices.map((d) => d.device_name), r.device].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}" ${n === r.device ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")
+        }</select></label>
+        <label class="field"><span>Watch</span><select class="select" name="metric">${Object.entries(metrics).map(([key, spec]) =>
+          `<option value="${key}" ${key === r.metric ? "selected" : ""}>${escapeHtml(spec.label)}</option>`).join("")}</select></label>
+        <div class="field-row" id="watchCompare">
+          <label class="field"><span>Trigger when it</span><select class="select" name="operator">
+            <option value="below">falls below</option><option value="above">goes above</option></select></label>
+          <label class="field"><span>Threshold</span><input class="input" name="threshold" type="number" min="0" step="1" value="${Number(r.threshold)}"></label>
+        </div>
+        <label class="switch field" id="watchCharging" hidden><input type="checkbox" name="require_not_charging" ${r.require_not_charging ? "checked" : ""}><span>Only while the phone is not charging</span></label>
+        <div class="field"><span>Tell these channels</span>
+          <div class="check-list">${state.channels.map((c) => `
+            <label><input type="checkbox" name="channel" value="${escapeHtml(c.id)}" ${r.channels.map(String).includes(String(c.id)) ? "checked" : ""} ${c.builtin && !c.enabled ? "disabled" : ""}>${escapeHtml(c.name)}${c.enabled ? "" : ' <span class="faint">(off)</span>'}</label>`).join("")}
+          </div>
+        </div>
+        <label class="field"><span>Repeat while it stays tripped (minutes, 0 = once)</span><input class="input" name="repeat_minutes" type="number" min="0" max="1440" value="${Number(r.repeat_minutes)}"></label>
+        <label class="switch field"><input type="checkbox" name="notify_recovery" ${r.notify_recovery ? "checked" : ""}><span>Tell me when it is back to normal</span></label>
+        <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Alert is on</span></label>
+        <p class="try-result" id="watchPreview" aria-live="polite"></p>
+      </div>
+      <div class="modal-foot">
+        <span class="inline-status" id="watchStatus" role="status"></span>
+        <button class="btn" type="button" id="watchCheck">Check the phones now</button>
+        <button class="btn primary" type="submit">${rule ? "Save alert" : "Add alert"}</button>
+      </div>
+    </form>`;
+  const form = $("#watchForm");
+  const syncFields = () => {
+    const spec = metrics[form.elements.metric.value] || {};
+    $("#watchCompare").hidden = !spec.numeric;
+    $("#watchCharging").hidden = !spec.allow_charging_option;
+    if (spec.numeric) {
+      const threshold = form.elements.threshold;
+      threshold.min = spec.min ?? 0;
+      threshold.max = spec.max ?? 100;
+      if (Number(threshold.value) > (spec.max ?? 100)) threshold.value = spec.max ?? 100;
+      if (Number(threshold.value) < (spec.min ?? 0)) threshold.value = spec.min ?? 0;
+    }
+  };
+  syncFields();
+  form.elements.metric.addEventListener("change", syncFields);
+  form.addEventListener("submit", async (event) => {
+    // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
+    if (event.submitter && event.submitter.formMethod === "dialog") return;
+    event.preventDefault();
+    const body = watchBody(form);
+    try {
+      await api(rule ? `/watch-rules/${rule.id}` : "/watch-rules", { method: rule ? "PUT" : "POST", body });
+      modal.close();
+      loadAlerts();
+      toast(rule ? "Alert saved" : "Alert added", { timeout: 2500 });
+    } catch (error) {
+      $("#watchStatus").className = "inline-status err";
+      $("#watchStatus").textContent = error.message;
+    }
+  });
+  $("#watchCheck").addEventListener("click", async () => {
+    const out = $("#watchPreview");
+    try {
+      const result = await api("/watch-rules/preview", { method: "POST", body: watchBody(form) });
+      const readings = result.readings.map((r) =>
+        `${escapeHtml(r.device_name)}: ${escapeHtml(r.value === null ? "no reading yet" : String(r.value))}${r.tripped ? " — would fire" : " — fine"}`);
+      out.innerHTML = `${escapeHtml(result.sentence)} ${readings.length ? `<b>${readings.join(" · ")}</b>` : "No phone matches this alert yet."} Nothing was sent.`;
+    } catch (error) { out.textContent = error.message; }
+  });
+  modal.showModal();
+}
+$("#addWatch").addEventListener("click", () => watchModal());
+
+$("#watchPresets").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-preset]");
+  if (!button) return;
+  const preset = state.watchMetrics?.presets?.[Number(button.dataset.preset)];
+  if (!preset) return;
+  const channels = state.channels.filter((c) => c.alerts && c.enabled).map((c) => String(c.id));
+  button.disabled = true;
+  try {
+    await api("/watch-rules", { method: "POST", body: { ...preset, device: null, channels, repeat_minutes: 0, notify_recovery: true, enabled: true } });
+    toast(`${preset.name} alert added`, { title: "Watch", timeout: 3000 });
+    await loadAlerts();
+  } catch (error) { toastError(error); }
+  button.disabled = false;
+});
+
+$("#watchList").addEventListener("click", async (event) => {
+  const card = event.target.closest(".watch-card");
+  if (!card) return;
+  const rule = state.watchRules.find((r) => String(r.id) === card.dataset.id);
+  if (!rule) return;
+  try {
+    if (event.target.closest("[data-toggle-watch]")) {
+      await api(`/watch-rules/${rule.id}`, { method: "PUT", body: watchBodyFromRule(rule, !rule.enabled) });
+      return loadAlerts();
+    }
+    if (event.target.closest("[data-edit-watch]")) return watchModal(rule);
+    if (event.target.closest("[data-delete-watch]")) {
+      if (!(await confirmDialog(`Delete the alert “${rule.name}”?`, "It stops checking your phones' check-ins."))) return;
+      await api(`/watch-rules/${rule.id}`, { method: "DELETE" });
+      return loadAlerts();
+    }
+  } catch (error) { toastError(error); }
+});
+
+function watchBodyFromRule(rule, enabled) {
+  return {
+    name: rule.name, device: rule.device || null, metric: rule.metric, operator: rule.operator,
+    threshold: rule.threshold, require_not_charging: rule.require_not_charging,
+    channels: rule.channels, repeat_minutes: rule.repeat_minutes,
+    notify_recovery: rule.notify_recovery, enabled,
+  };
+}
+
+function sortRuleModal(rule = null) {
+  const modal = $("#modal");
+  const r = rule || { name: "", enabled: true, match_sender: "", match_body: "", category: "important" };
+  modal.innerHTML = `
+    <form id="sortForm">
+      <div class="modal-head"><h2>${rule ? "Edit sorting rule" : "Add a sorting rule"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
+      <div class="modal-body">
+        <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(r.name)}" placeholder="Work numbers are important"></label>
+        <p class="help">Every condition you fill in must match. Separate alternatives with commas, or wrap a pattern in /slashes/ to use a regular expression.</p>
+        <label class="field"><span>Sender contains</span><input class="input" name="match_sender" maxlength="500" value="${escapeHtml(r.match_sender)}" placeholder="HDFC, +1555"></label>
+        <label class="field"><span>Text contains</span><input class="input" name="match_body" maxlength="500" value="${escapeHtml(r.match_body)}" placeholder="/order #\\d+/, delivery"></label>
+        <label class="field"><span>Sort as</span><select class="select" name="category">${CATEGORY_KEYS.map((key) =>
+          `<option value="${key}" ${key === r.category ? "selected" : ""}>${escapeHtml(CATEGORY_META[key].label)}</option>`).join("")}</select></label>
+        <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Rule is on</span></label>
+        <p class="help">Rules are checked from the top and the first one that matches wins. A category you set by hand on a message always beats a rule.</p>
+      </div>
+      <div class="modal-foot"><span class="inline-status" id="sortStatus" role="status"></span><button class="btn" value="cancel" formmethod="dialog" formnovalidate>Cancel</button><button class="btn primary" type="submit">${rule ? "Save rule" : "Add rule"}</button></div>
+    </form>`;
+  const form = $("#sortForm");
+  form.addEventListener("submit", async (event) => {
+    // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
+    if (event.submitter && event.submitter.formMethod === "dialog") return;
+    event.preventDefault();
+    const body = {
+      name: form.elements.name.value.trim(),
+      enabled: form.elements.enabled.checked,
+      match_sender: form.elements.match_sender.value,
+      match_body: form.elements.match_body.value,
+      category: form.elements.category.value,
+    };
+    try {
+      await api(rule ? `/category-rules/${rule.id}` : "/category-rules", { method: rule ? "PUT" : "POST", body });
+      modal.close();
+      loadAlerts();
+      loadCategories();
+      toast(rule ? "Sorting rule saved" : "Sorting rule added", { timeout: 2500 });
+    } catch (error) {
+      $("#sortStatus").className = "inline-status err";
+      $("#sortStatus").textContent = error.message;
+    }
+  });
+  modal.showModal();
+}
+$("#addSortRule").addEventListener("click", () => sortRuleModal());
+
+$("#sortRuleList").addEventListener("click", async (event) => {
+  const row = event.target.closest(".sort-rule");
+  if (!row) return;
+  const rule = state.sortRules.find((r) => String(r.id) === row.dataset.id);
+  if (!rule) return;
+  try {
+    if (event.target.closest("[data-edit-sort]")) return sortRuleModal(rule);
+    if (event.target.closest("[data-delete-sort]")) {
+      if (!(await confirmDialog(`Delete the sorting rule “${rule.name}”?`, "Messages it used to catch fall back to the relay's own sorting."))) return;
+      await api(`/category-rules/${rule.id}`, { method: "DELETE" });
+      loadAlerts();
+      loadCategories();
+    }
+  } catch (error) { toastError(error); }
+});
+
+function categoryModal(message) {
+  const modal = $("#modal");
+  const current = CATEGORY_KEYS.includes(message.category) ? message.category : "other";
+  modal.innerHTML = `
+    <form id="categoryForm">
+      <div class="modal-head"><h2>Sort this message</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
+      <div class="modal-body">
+        <p class="help">What this is, as far as you know it. A category you set here is never changed by a rule.</p>
+        <div class="radio-row">${CATEGORY_KEYS.map((key) => `
+          <label><input type="radio" name="category" value="${key}" ${key === current ? "checked" : ""}>${escapeHtml(CATEGORY_META[key].label)}</label>`).join("")}
+        </div>
+      </div>
+      <div class="modal-foot"><span class="inline-status" id="categoryStatus" role="status"></span><button class="btn" value="cancel" formmethod="dialog" formnovalidate>Cancel</button><button class="btn primary" type="submit">Save category</button></div>
+    </form>`;
+  const form = $("#categoryForm");
+  form.addEventListener("submit", async (event) => {
+    // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
+    if (event.submitter && event.submitter.formMethod === "dialog") return;
+    event.preventDefault();
+    try {
+      const updated = await api(`/messages/${message.id}/category`, { method: "POST", body: { category: form.elements.category.value } });
+      message.category = updated.category;
+      message.category_source = updated.category_source;
+      modal.close();
+      renderThread();
+      loadCategories();
+      toast(`Sorted as ${categoryLabel(updated.category)}`, { timeout: 2500 });
+    } catch (error) {
+      $("#categoryStatus").className = "inline-status err";
+      $("#categoryStatus").textContent = error.message;
+    }
+  });
+  modal.showModal();
+}
 
 // ------------------------------------------------------------------ activity
 
@@ -1366,6 +1802,22 @@ function connectEvents() {
     if (state.view === "phone") renderPhone();
   });
   source.addEventListener("messages_changed", () => { refreshCounts(); });
+  source.addEventListener("watch_alert", (event) => {
+    const watch = JSON.parse(event.data);
+    toast(watch.detail, { title: `Watch: ${watch.rule}`, timeout: 9000 });
+    loadAlertsSoon();
+  });
+  source.addEventListener("watch_cleared", (event) => {
+    const watch = JSON.parse(event.data);
+    toast(`${watch.rule} is back to normal on ${watch.device_name}`, { timeout: 6000 });
+    loadAlertsSoon();
+  });
+  source.addEventListener("category_changed", (event) => {
+    const { message_id, category } = JSON.parse(event.data);
+    const m = state.messages.find((x) => x.id === message_id);
+    if (m) { m.category = category; renderThread(); }
+    loadCategoriesSoon();
+  });
   source.addEventListener("log", (event) => {
     const log = JSON.parse(event.data);
     const q = state.logQ.toLowerCase();
@@ -1383,6 +1835,8 @@ function connectEvents() {
   };
 }
 const loadStatsSoon = debounce(loadStats, 500);
+const loadAlertsSoon = debounce(loadAlerts, 800);
+const loadCategoriesSoon = debounce(loadCategories, 800);
 
 // ------------------------------------------------------------------ boot
 
@@ -1397,7 +1851,7 @@ async function boot() {
     return;
   }
   renderIdentity();
-  await Promise.all([loadStats(), loadConversations(), loadMessages(), loadDevices(), loadLatestCode()]);
+  await Promise.all([loadStats(), loadConversations(), loadMessages(), loadDevices(), loadLatestCode(), loadCategories(), loadAlerts()]);
   setView(resolveView(location.hash) || "inbox");
   loadStripHistory();
   connectEvents();

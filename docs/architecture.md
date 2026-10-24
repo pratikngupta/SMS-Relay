@@ -7,9 +7,12 @@
  Phone ──POST────▶ │ BodySizeLimitMiddleware → rate limit → verify_ingestion_auth → receive_sms │
                    │        │ insert_message / upsert_device (app/database.py → SQLite WAL)     │
                    │        │ broker.publish("message"/"device")  (app/events.py)               │
+                   │        ├─ categorize (app/routing.py → app/categorize.py) → stored category│
                    │        └─ BackgroundTasks: dispatch_message (app/routing.py)               │
                    │                 └─ resolve_destinations → channels.send (app/channels.py)  │
                    │                       └─ record_delivery + publish("delivery")             │
+                   │     heartbeat ─▶ BackgroundTasks: check_watch_rules (app/watch.py)        │
+                   │                 └─ tripped rule → fire_watch_alert → channels.send        │
  Browser ◀─SSE──── │ /dashboard/api/events  ◀── broker queues                                   │
  Browser ─fetch──▶ │ require_dashboard (LAN Host check | Access JWT | admin token/session)      │
                    │ monitor_loop (asyncio task): check_offline_devices, purge_old_data         │
@@ -36,6 +39,31 @@
   (`offline_alerted=1`), and publishes `device`. Hourly it runs `purge_old_data`.
 - Alerts go through `send_alert`: built-in email (if `notify_device_offline`) plus every
   enabled channel with `alerts=1`.
+
+## Message sorting (`app/categorize.py`, `app/routing.py:categorize`)
+
+Every message gets a category (`important`, `bank`, `spam`, `low`, `other`) when it arrives, and
+routing rules can match on it. Precedence, highest first:
+
+1. a category set by hand in the dashboard (`category_source = 'manual'`),
+2. the first enabled `category_rules` row whose sender/body pattern matches,
+3. the built-in patterns in `app/categorize.py`, checked spam → bank → important → low.
+
+The built-in list is deliberately conservative (a false "spam" is worse than "Unsorted"), and
+the keys are stable: they are stored in SQLite and referenced by routing rules, so never rename
+one — add to it instead.
+
+## Phone watch (`app/watch.py`)
+
+A watch rule is a condition on one heartbeat metric, evaluated in a background task after the
+phone has its response (so a slow channel can never make the app retry and duplicate a
+heartbeat). `check_watch_rules` loads all rules and their `watch_state` rows in one query,
+resolves each rule's channels once, and writes the new tripped states in a single transaction.
+
+An alert fires on the transition into the tripped state, repeats every `repeat_minutes` while
+it stays tripped (0 = once), and reports recovery when it clears if `notify_recovery` is set.
+Flag metrics (signal, forwarding, charging) have no threshold. Rule count is capped
+(`MAX_WATCH_RULES` in `main.py`) because every rule is checked on every heartbeat.
 
 ## Live updates (SSE)
 
@@ -70,9 +98,9 @@ running process keeps using the new path for new connections).
 
 ## Frontend
 
-- `index.html`: top bar, SVG icon sprite, five views (`#inbox`, `#phone`, `#routing`,
-  `#activity`, `#settings`; old `#phones`/`#forwarding` hashes still resolve), `<dialog>` for
-  modals, sign-in overlay.
+- `index.html`: top bar, SVG icon sprite, five views (`#inbox`, `#phone`, `#rules`,
+  `#activity`, `#settings`; old `#phones`/`#forwarding`/`#routing`/`#alerts`/`#watch` hashes
+  still resolve), `<dialog>` for modals, sign-in overlay.
 - `app.js`: state object, `api()` wrapper, per-view load/render functions, SSE handlers,
   hash routing, toasts, theme, notifications, service worker registration. Key renderers:
   `renderPhoneStrip`, `renderCodeHero` (newest code < 10 min old, ticks every 15 s),

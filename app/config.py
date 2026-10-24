@@ -8,6 +8,23 @@ from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def validate_db_path(value) -> str:
+    """The dashboard can set db_path, so keep the archive inside the directory the relay runs from:
+    an unvalidated "../other.db" would hand sqlite3.connect an arbitrary writable path and create
+    tables there. The value is returned as given; only its location is checked."""
+    raw = str(value or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError("Database path is required")
+    path = Path(raw)
+    root = Path.cwd()
+    resolved = (path if path.is_absolute() else root / path).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        raise ValueError(f"Database path must be inside the relay's directory ({root})") from None
+    return raw
+
+
 def normalize_team_domain(value) -> str:
     """Accept "team.cloudflareaccess.com", "https://team.cloudflareaccess.com/" etc. Cloudflare
     Access tokens are always issued from <team>.cloudflareaccess.com, so anything else is rejected
@@ -29,7 +46,7 @@ class Settings(BaseSettings):
     max_payload_bytes: int = Field(default=65536, ge=1024, le=1048576)
     db_path: str = "sms_archive.db"
     host: str = "0.0.0.0"
-    port: int = Field(default=8000, ge=1, le=65535)
+    port: int = Field(default=8001, ge=1, le=65535)
     log_level: str = "INFO"
     forwarding_email: str | None = None
     smtp_host: str = ""
@@ -87,6 +104,11 @@ class SettingsUpdate(BaseModel):
     offline_after_minutes: int = Field(default=300, ge=5, le=10080)
     notify_device_offline: bool = True
     allow_lan_outbound: bool = False
+
+    @field_validator("db_path")
+    @classmethod
+    def archive_stays_in_place(cls, value: str) -> str:
+        return validate_db_path(value)
 
     @field_validator("forwarding_email", mode="before")
     @classmethod

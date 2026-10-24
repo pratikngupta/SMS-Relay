@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
   <link rel="preload" href="/static/fonts/atkinson-next.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/styles.css?v=7">
+  <link rel="stylesheet" href="/static/styles.css?v=10">
   <script src="/static/theme.js?v=6"></script>
 </head>
 <body>
@@ -46,6 +46,11 @@
     <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/></symbol>
     <symbol id="i-signal" viewBox="0 0 24 24"><path d="M4 20v-3M9 20v-7M14 20v-11M19 20V4"/></symbol>
     <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3.5 20h17z"/><path d="M12 10v5"/><circle cx="12" cy="17.5" r="0.8" fill="currentColor"/></symbol>
+    <symbol id="i-bank" viewBox="0 0 24 24"><path d="M4 20h16M6 20V10M10 20V10M14 20V10M18 20V10M4 10h16M12 3 4 10h16z"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m8 8 8 8"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h5"/></symbol>
+    <symbol id="i-dial" viewBox="0 0 24 24"><path d="M3.5 17a8.5 8.5 0 0 1 17 0"/><path d="M12 17l4.5-5"/></symbol>
   </svg>
 
   <a class="skip" href="#main">Skip to content</a>
@@ -57,7 +62,7 @@
     <nav class="nav" aria-label="Main">
       <a class="nav-item" data-view="inbox" href="#inbox"><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg><span>Inbox</span><span class="badge" id="navUnread"></span></a>
       <a class="nav-item" data-view="phone" href="#phone"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>Phone</span><span class="badge alert" id="navOffline"></span></a>
-      <a class="nav-item" data-view="routing" href="#routing"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span>Routing</span></a>
+      <a class="nav-item" data-view="rules" href="#rules"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span>Rules</span><span class="badge alert" id="navAlerts"></span></a>
       <a class="nav-item" data-view="activity" href="#activity"><svg class="i" aria-hidden="true"><use href="#i-activity"/></svg><span>Activity</span></a>
       <a class="nav-item" data-view="settings" href="#settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></a>
     </nav>
@@ -84,6 +89,7 @@
               <select class="select" id="deviceFilter" aria-label="Filter by phone" hidden><option value="">All phones</option></select>
               <label class="switch"><input type="checkbox" id="unreadOnly"><span>Unread only</span></label>
             </div>
+            <div class="cat-chips" id="categoryChips" role="group" aria-label="Filter by category"></div>
           </div>
           <div class="conv-list" id="convList"></div>
         </div>
@@ -120,18 +126,18 @@
       </div>
     </section>
 
-    <!-- ============================================================ Routing -->
-    <section class="view" id="view-routing" aria-labelledby="routingTitle">
+    <!-- ============================================================ Rules -->
+    <section class="view" id="view-rules" aria-labelledby="rulesTitle">
       <header class="view-head">
-        <h1 id="routingTitle">Routing</h1>
-        <p>Every SMS is saved to your inbox. Rules are checked from the top and the first match decides where it goes. If no rule matches, it goes to your default channels.</p>
+        <h1 id="rulesTitle">Rules</h1>
+        <p>Every SMS is saved to your inbox. Rules decide what happens next: where a message goes, how it is sorted, and when the phone itself should speak up.</p>
       </header>
 
       <div class="flow" id="flow">
         <svg class="flow-wires" id="flowWires" aria-hidden="true"></svg>
         <div class="flow-col flow-source" id="flowSource"></div>
         <div class="flow-col flow-rules">
-          <h2>Rules</h2>
+          <h2>Where messages go</h2>
           <ol class="rule-list" id="ruleList"></ol>
           <div class="node fallback" id="fallbackNode" data-node="fallback">
             <strong>No rule matched</strong><span>Goes to default channels</span>
@@ -147,15 +153,35 @@
 
       <form class="try" id="previewForm">
         <h2>Try a message</h2>
-        <p>See where an SMS would go. Nothing is sent.</p>
+        <p>See how it would be sorted and where it would go. Nothing is sent or saved.</p>
         <div class="try-fields">
-          <label class="field"><span>From</span><input class="input" name="sender" required maxlength="64" placeholder="Google"></label>
-          <label class="field grow"><span>Message</span><input class="input" name="message" required maxlength="5000" placeholder="G-482910 is your verification code"></label>
+          <label class="field"><span>From</span><input class="input" name="sender" required maxlength="64" placeholder="HDFC"></label>
+          <label class="field grow"><span>Message</span><input class="input" name="message" required maxlength="5000" placeholder="Rs 500 debited from account 4412"></label>
           <label class="field" id="previewDeviceField" hidden><span>Phone</span><select class="select" name="device_name" id="previewDevice"><option value="">Any phone</option></select></label>
-          <button class="btn" type="submit">Show route</button>
+          <button class="btn" type="submit">Check it</button>
         </div>
         <p class="try-result" id="previewResult" aria-live="polite"></p>
       </form>
+
+      <section class="rule-block" aria-labelledby="watchTitle">
+        <div class="block-head">
+          <h2 id="watchTitle">Phone watch</h2>
+          <p>Every check-in reports battery, temperature, storage, signal and more. Each alert is checked against those numbers and sent to the channels you choose.</p>
+          <button class="add-btn" id="addWatch" type="button"><svg class="i i-sm"><use href="#i-plus"/></svg>Add alert</button>
+        </div>
+        <div class="preset-row" id="watchPresets" aria-label="Quick alerts you can add"></div>
+        <ul class="watch-list" id="watchList"></ul>
+      </section>
+
+      <section class="rule-block" aria-labelledby="sortTitle">
+        <div class="block-head">
+          <h2 id="sortTitle">Message sorting</h2>
+          <p>Every SMS is sorted into a category as it arrives. Rules here override the built-in sorting, and a category you set by hand always wins.</p>
+          <button class="add-btn" id="addSortRule" type="button"><svg class="i i-sm"><use href="#i-plus"/></svg>Add sorting rule</button>
+        </div>
+        <div class="sort-summary" id="sortSummary"></div>
+        <ol class="rule-list" id="sortRuleList"></ol>
+      </section>
     </section>
 
     <!-- ============================================================ Activity -->
@@ -304,6 +330,6 @@
     </form>
   </div>
 
-  <script type="module" src="/static/app.js?v=7"></script>
+  <script type="module" src="/static/app.js?v=10"></script>
 </body>
 </html>

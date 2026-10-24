@@ -160,6 +160,12 @@ def _safe_addresses(hostname: str, port: int, allow_lan: bool) -> list[tuple[int
     return safe
 
 
+def target_is_allowed(hostname: str, port: int, allow_lan: bool) -> None:
+    """The same SSRF guard the notification channels use, exposed for other outbound paths such as
+    the SMTP test. Raises RuntimeError when the host resolves only to addresses we must not reach."""
+    _safe_addresses(hostname, port, allow_lan)
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPS connection pinned to a specific resolved IP (so SSRF validation and the connection
     stay atomic) while still presenting the original hostname for TLS SNI and certificate checks."""
@@ -188,7 +194,9 @@ def _http(url: str, data: bytes, headers: dict[str, str], settings: Settings) ->
 
     allow_lan = bool(getattr(settings, "allow_lan_outbound", False))
     addresses = _safe_addresses(hostname, port, allow_lan)
-    logger.info("Channel outbound: POST https://%s%s", hostname, path)
+    # The path is deliberately not logged: for Telegram the bot token sits in it, for Discord and
+    # Slack the webhook URL *is* the credential, and a custom webhook can carry a token in the query.
+    logger.info("Channel outbound: POST https://%s", hostname)
 
     last_error: Exception | None = None
     for _family, sockaddr in addresses:

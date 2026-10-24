@@ -1,10 +1,13 @@
 """Decide where each SMS goes (rules -> channels) and deliver it."""
 import logging
 import re
+import subprocess
+import sys
 
 from . import channels as channel_senders
 from .config import Settings
-from .database import get_channel, list_channels, list_rules, record_delivery, record_log
+from .categorize import classify
+from .database import list_channels, list_category_rules, list_rules, record_delivery, record_log
 from .events import broker
 from .otp import extract_otp
 
@@ -22,6 +25,30 @@ _CATASTROPHE_PATTERN = re.compile(r"\([^()]*[+*][^()]*\)(?:[+*]|\{\d*,\})")
 def is_catastrophic_pattern(pattern: str) -> bool:
     """Heuristic: does this regex contain a nested-quantifier group that can backtrack catastrophically?"""
     return bool(_CATASTROPHE_PATTERN.search(pattern))
+
+
+# The heuristic above only sees a quantifier written inside the group, so it misses families such as
+# /(\d|\d{2})+x/ or /((a+)b)+/. Rather than classify pattern text, bound the work: run the pattern in a
+# short-lived subprocess and refuse it if it cannot finish. The input is all one character followed by
+# a character the pattern cannot match, and the probe anchors it, which is the worst case — an
+# unanchored pattern would stop at the first success instead of exploring every split.
+_PATTERN_PROBE_TIMEOUT_SECONDS = 2
+_PATTERN_PROBE_INPUT = "a" * 40 + "!"
+
+
+def pattern_is_too_slow(pattern: str) -> bool:
+    """True when matching `pattern` takes longer than the probe deadline. The subprocess is killed by
+    the deadline, so a backtracking explosion never reaches the request path."""
+    probe = "import re, sys; re.search('(?:' + sys.argv[1] + ')$', sys.argv[2], re.IGNORECASE)"
+    try:
+        subprocess.run(
+            [sys.executable, "-I", "-c", probe, pattern, _PATTERN_PROBE_INPUT],
+            timeout=_PATTERN_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+        return False
+    except (subprocess.TimeoutExpired, OSError):
+        return True
 
 
 def builtin_email_configured(settings: Settings) -> bool:
@@ -45,7 +72,7 @@ def _patterns(text: str) -> list[str]:
     return [p.strip() for p in re.split(r"[,\n]+", text or "") if p.strip()]
 
 
-def _matches_text(pattern_text: str, value: str) -> bool:
+def matches_text(pattern_text: str, value: str) -> bool:
     """Comma-separated substrings (case-insensitive), or a /regex/ for advanced matching."""
     for pattern in _patterns(pattern_text):
         if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
@@ -62,43 +89,71 @@ def _matches_text(pattern_text: str, value: str) -> bool:
     return False
 
 
-def rule_matches(rule: dict, sender: str, body: str, device: str | None, otp: str | None) -> bool:
+def rule_matches(rule: dict, sender: str, body: str, device: str | None, otp: str | None, category: str | None = None) -> bool:
     if not rule["enabled"]:
         return False
-    if rule["match_sender"] and not _matches_text(rule["match_sender"], sender):
+    if rule["match_sender"] and not matches_text(rule["match_sender"], sender):
         return False
-    if rule["match_body"] and not _matches_text(rule["match_body"], body):
+    if rule["match_body"] and not matches_text(rule["match_body"], body):
         return False
     if rule["match_device"] and (device or "").lower() not in [d.lower() for d in _patterns(rule["match_device"])]:
+        return False
+    if rule.get("match_category") and category != rule["match_category"]:
         return False
     if rule["otp_only"] and not otp:
         return False
     return True
 
 
-def resolve_destinations(settings: Settings, sender: str, body: str, device: str | None) -> dict:
+def categorize(settings: Settings, sender: str, body: str, otp: str | None, stored: dict | None = None) -> tuple[str, str]:
+    """Which bucket does this SMS belong to? A category set by hand always wins, then the
+    owner's sorting rules (first match), then the built-in patterns."""
+    if stored and stored.get("category_source") == "manual" and stored.get("category"):
+        return stored["category"], "manual"
+    for rule in list_category_rules(settings):
+        if not rule["enabled"]:
+            continue
+        if rule["match_sender"] and not matches_text(rule["match_sender"], sender):
+            continue
+        if rule["match_body"] and not matches_text(rule["match_body"], body):
+            continue
+        return rule["category"], "rule"
+    return classify(sender, body, otp), "auto"
+
+
+def resolve_destinations(settings: Settings, sender: str, body: str, device: str | None, category: str | None = None) -> dict:
     """
     First matching rule wins. "forward" sends to the rule's channels, "drop" archives without forwarding.
     With no matching rule, the message goes to the default destinations.
     """
     otp = extract_otp(body)
+    if category is None:
+        category, source = categorize(settings, sender, body, otp)
+    else:
+        # Already stored on the message (possibly set by hand); the preview path never gets here.
+        source = "stored"
     for rule in list_rules(settings):
-        if rule_matches(rule, sender, body, device, otp):
+        if rule_matches(rule, sender, body, device, otp, category):
             ids = rule["channel_ids"] if rule["action"] == "forward" else []
-            return {"rule": {"id": rule["id"], "name": rule["name"], "action": rule["action"]}, "channel_ids": ids, "otp": otp}
+            return {"rule": {"id": rule["id"], "name": rule["name"], "action": rule["action"]}, "channel_ids": ids, "otp": otp, "category": category, "category_source": source}
     ids = [BUILTIN_EMAIL_ID] if builtin_email_configured(settings) else []
     ids += [str(c["id"]) for c in list_channels(settings) if c["enabled"] and c["is_default"]]
-    return {"rule": None, "channel_ids": ids, "otp": otp}
+    return {"rule": None, "channel_ids": ids, "otp": otp, "category": category, "category_source": source}
 
 
-def _channel_by_id(settings: Settings, channel_id: str) -> dict | None:
-    if channel_id == BUILTIN_EMAIL_ID:
-        channel = builtin_email_channel(settings)
-        return channel if channel["enabled"] else None
-    if not str(channel_id).isdigit():
-        return None
-    channel = get_channel(settings, int(channel_id))
-    return channel if channel and channel["enabled"] else None
+def resolve_channels(settings: Settings, channel_ids: list[str], channels: list[dict] | None = None) -> list[dict]:
+    """Resolve a list of channel ids to the enabled channels they point at, in one query.
+
+    A rule check runs on every heartbeat, so resolving id by id (each with its own connection)
+    would open as many connections as a rule has channels.
+    """
+    if not channel_ids:
+        return []
+    by_id = {str(c["id"]): c for c in (channels if channels is not None else list_channels(settings)) if c["enabled"]}
+    email = builtin_email_channel(settings)
+    if email["enabled"]:
+        by_id[BUILTIN_EMAIL_ID] = email
+    return [by_id[str(cid)] for cid in channel_ids if str(cid) in by_id]
 
 
 def send_to_channel(settings: Settings, channel: dict, notification: channel_senders.Notification) -> tuple[bool, str | None]:
@@ -108,7 +163,8 @@ def send_to_channel(settings: Settings, channel: dict, notification: channel_sen
 def dispatch_message(settings: Settings, message: dict) -> None:
     """Forward a stored SMS to its destinations. Runs as a background task after the phone gets its response."""
     sender, body, device = message["sender"], message["message"], message.get("device_name")
-    decision = resolve_destinations(settings, sender, body, device)
+    # Route on the category already stored on the message (which may have been set by hand)
+    decision = resolve_destinations(settings, sender, body, device, message.get("category"))
     if decision["rule"] and decision["rule"]["action"] == "drop":
         record_log(settings, "INFO", "Forwarding skipped", f"Message #{message['id']} matched rule \"{decision['rule']['name']}\" (archive only)")
         return
@@ -121,10 +177,7 @@ def dispatch_message(settings: Settings, message: dict) -> None:
         otp=decision["otp"],
         message_id=message["id"],
     )
-    for channel_id in dict.fromkeys(decision["channel_ids"]):
-        channel = _channel_by_id(settings, channel_id)
-        if not channel:
-            continue
+    for channel in resolve_channels(settings, list(dict.fromkeys(decision["channel_ids"]))):
         ok, error = send_to_channel(settings, channel, notification)
         record_delivery(settings, message["id"], channel["name"], ok, error)
         level = "INFO" if ok else "ERROR"

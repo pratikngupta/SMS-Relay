@@ -21,9 +21,13 @@ Timestamps: `*_ts` columns are UNIX seconds (REAL, UTC). `*_at` columns are disp
 | `client_ip` | TEXT | From `CF-Connecting-IP` / `X-Forwarded-For` / socket |
 | `device_name` | TEXT | From payload or `X-Device-Name` header; may be NULL |
 | `is_read` | INTEGER NOT NULL DEFAULT 0 | v2 migration sets **all existing rows to 1** |
+| `category` | TEXT NOT NULL DEFAULT 'other' | `important`, `bank`, `spam`, `low`, `other` — keys defined in `app/categorize.py:CATEGORY_KEYS` |
+| `category_source` | TEXT NOT NULL DEFAULT 'auto' | `auto` (built-in patterns), `rule` (a `category_rules` row), `manual` (set in the dashboard) |
 
-Indexes: `idx_messages_sender(sender)`, `idx_messages_received_ts(received_ts)`.
+Indexes: `idx_messages_sender(sender)`, `idx_messages_received_ts(received_ts)`, `idx_messages_category(category)`.
 OTP codes are **not stored**; they are computed on read by `app/otp.py:extract_otp`.
+When the `category` column is first added, the whole archive is re-sorted with the built-in
+patterns in one pass (only then — the check is `PRAGMA table_info`).
 
 ## deliveries
 
@@ -95,11 +99,62 @@ Settings by `builtin_email_channel()`), not a row.
 | `enabled` | INTEGER | |
 | `position` | INTEGER | Evaluation order (ascending), set by `/rules/reorder` |
 | `match_sender`, `match_body`, `match_device` | TEXT | Comma-separated alternatives; `/regex/` allowed for sender/body |
+| `match_category` | TEXT | "" = any category, otherwise one of the category keys |
 | `otp_only` | INTEGER | Only matches when a code is detected |
 | `action` | TEXT | `forward` or `drop` (archive only) |
 | `channel_ids` | TEXT | JSON list of strings, e.g. `["email","3"]` |
 
 Deleting a channel removes its id from every rule's `channel_ids`.
+
+## category_rules
+
+Owner-defined message sorting, evaluated in `position` order; the first match wins. A category
+set by hand on a message (`category_source = 'manual'`) always beats a rule, and rules always
+beat the built-in patterns in `app/categorize.py`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `name` | TEXT NOT NULL | ≤80 chars |
+| `enabled` | INTEGER | |
+| `position` | INTEGER | Auto-assigned on insert (max + 1) |
+| `match_sender`, `match_body` | TEXT | Comma-separated substrings, or `/regex/` (validated, ≤200 chars inside the slashes) |
+| `category` | TEXT NOT NULL | One of the five category keys |
+| `created_at` | TEXT | |
+
+## watch_rules
+
+One row per phone-watch alert, checked against every heartbeat in `app/watch.py:check_watch_rules`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `name` | TEXT NOT NULL | ≤80 chars |
+| `device` | TEXT | NULL = every phone; otherwise a registered device name |
+| `metric` | TEXT NOT NULL | Key of `WATCH_METRICS` (`battery`, `battery_temp`, `free_storage`, `latency`, `failed`, `uptime`, `signal`, `forwarding`, `charging`) |
+| `operator` | TEXT | `below` or `above` (flag metrics always `below`) |
+| `threshold` | REAL | Compared against the metric's min/max range |
+| `require_not_charging` | INTEGER | Only for `battery`: don't alert while the phone is charging |
+| `channels` | TEXT | JSON list of channel ids, same format as `rules.channel_ids` |
+| `repeat_minutes` | INTEGER | 0 = fire once until it clears; otherwise re-alert every N minutes while tripped |
+| `notify_recovery` | INTEGER | Send a "back to normal" message when the condition clears |
+| `enabled` | INTEGER | |
+| `created_at` | TEXT | |
+
+Deleting a channel strips its id from every watch rule, the same as for `rules`.
+
+## watch_state
+
+Per (rule, phone) tripped state, so an alert fires on the transition rather than on every
+heartbeat. Pruned when its rule or device is deleted.
+
+| Column | Type | Notes |
+|---|---|---|
+| `rule_id`, `device` | INTEGER, TEXT | Composite key, upserted with `ON CONFLICT` |
+| `tripped` | INTEGER | 1 while the condition holds |
+| `value` | REAL | Last reading |
+| `last_fired_ts` | REAL | Used by `repeat_minutes` |
+| `updated_ts` | REAL | |
 
 ## logs
 

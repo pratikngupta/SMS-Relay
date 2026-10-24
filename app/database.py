@@ -6,8 +6,10 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterator
 
+from .categorize import CATEGORY_KEYS, CATEGORY_LABELS, classify
 from .config import Settings
 from .events import broker
+from .otp import extract_otp
 
 logger = logging.getLogger("sms_gateway")
 
@@ -61,6 +63,16 @@ def init_db(settings: Settings) -> None:
             conn.execute("UPDATE messages SET is_read = 1")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_received_ts ON messages(received_ts)")
+        if "category" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN category TEXT NOT NULL DEFAULT 'other';")
+            conn.execute("ALTER TABLE messages ADD COLUMN category_source TEXT NOT NULL DEFAULT 'auto';")
+            # Sort the existing archive with the built-in patterns so the filters work on old messages too
+            conn.executemany(
+                "UPDATE messages SET category = ? WHERE id = ?",
+                [(classify(row["sender"], row["message"], extract_otp(row["message"])), row["id"])
+                 for row in conn.execute("SELECT id, sender, message FROM messages").fetchall()],
+            )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_category ON messages(category)")
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS settings (
@@ -135,6 +147,9 @@ def init_db(settings: Settings) -> None:
                 channel_ids TEXT NOT NULL DEFAULT '[]'
             )
         """)
+        rule_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rules)").fetchall()}
+        if "match_category" not in rule_columns:
+            conn.execute("ALTER TABLE rules ADD COLUMN match_category TEXT NOT NULL DEFAULT '';")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS deliveries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,12 +161,52 @@ def init_db(settings: Settings) -> None:
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_deliveries_message ON deliveries(message_id)")
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS category_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                position INTEGER NOT NULL DEFAULT 0,
+                match_sender TEXT NOT NULL DEFAULT '',
+                match_body TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'other',
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS watch_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                device TEXT,
+                metric TEXT NOT NULL,
+                operator TEXT NOT NULL DEFAULT 'below',
+                threshold REAL NOT NULL DEFAULT 0,
+                require_not_charging INTEGER NOT NULL DEFAULT 0,
+                channels TEXT NOT NULL DEFAULT '[]',
+                repeat_minutes INTEGER NOT NULL DEFAULT 0,
+                notify_recovery INTEGER NOT NULL DEFAULT 1,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS watch_state (
+                rule_id INTEGER NOT NULL,
+                device TEXT NOT NULL,
+                tripped INTEGER NOT NULL DEFAULT 0,
+                value REAL,
+                last_fired_ts REAL,
+                updated_ts REAL NOT NULL,
+                PRIMARY KEY (rule_id, device)
+            )
+        """)
     logger.info("Database initialized (WAL enabled).")
 
 
 # ---------------------------------------------------------------- messages
 
-MESSAGE_COLUMNS = "id, sender, message, device_timestamp, received_at, received_ts, client_ip, device_name, is_read"
+MESSAGE_COLUMNS = "id, sender, message, device_timestamp, received_at, received_ts, client_ip, device_name, is_read, category, category_source"
 
 
 def insert_message(
@@ -161,13 +216,15 @@ def insert_message(
     timestamp: int,
     client_ip: str | None = None,
     device_name: str | None = None,
+    category: str = "other",
+    category_source: str = "auto",
 ) -> int:
     now = time.time()
     with connect(settings) as conn:
         cursor = conn.execute(
-            "INSERT INTO messages (sender, message, device_timestamp, received_at, received_ts, client_ip, device_name, is_read) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
-            (sender, message, timestamp, _utc_text(now), now, client_ip, device_name),
+            "INSERT INTO messages (sender, message, device_timestamp, received_at, received_ts, client_ip, device_name, is_read, category, category_source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+            (sender, message, timestamp, _utc_text(now), now, client_ip, device_name, category, category_source),
         )
         return cursor.lastrowid
 
@@ -177,6 +234,7 @@ def _message_filters(
     device: str | None = None,
     sender: str | None = None,
     unread: bool = False,
+    category: str | None = None,
 ) -> tuple[str, list]:
     clauses, params = [], []
     if query:
@@ -191,6 +249,9 @@ def _message_filters(
         params.append(sender)
     if unread:
         clauses.append("is_read = 0")
+    if category:
+        clauses.append("category = ?")
+        params.append(category)
     return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
 
 
@@ -202,8 +263,9 @@ def find_messages(
     sender: str | None = None,
     unread: bool = False,
     before_id: int | None = None,
+    category: str | None = None,
 ) -> list[dict]:
-    where, params = _message_filters(query, device, sender, unread)
+    where, params = _message_filters(query, device, sender, unread, category)
     if before_id:
         where += (" AND " if where else " WHERE ") + "id < ?"
         params.append(before_id)
@@ -231,11 +293,16 @@ def find_messages(
     return messages
 
 
-def iter_messages_for_export(settings: Settings, query: str | None, device: str | None, sender: str | None) -> list[dict]:
-    where, params = _message_filters(query, device, sender)
+def iter_messages_for_export(
+    settings: Settings, query: str | None, device: str | None, sender: str | None, category: str | None = None
+) -> Iterator[dict]:
+    """Yield matching messages one row at a time. A multi-year archive can be hundreds of megabytes,
+    so the CSV export streams these rows instead of building a list of them in memory."""
+    where, params = _message_filters(query, device, sender, category=category)
     with connect(settings) as conn:
-        rows = conn.execute(f"SELECT {MESSAGE_COLUMNS} FROM messages{where} ORDER BY id DESC", params).fetchall()
-    return [dict(row) for row in rows]
+        cursor = conn.execute(f"SELECT {MESSAGE_COLUMNS} FROM messages{where} ORDER BY id DESC", params)
+        for row in cursor:
+            yield dict(row)
 
 
 def get_message(settings: Settings, message_id: int) -> dict | None:
@@ -275,7 +342,7 @@ def find_conversations(settings: Settings, device: str | None = None, query: str
     return conversations
 
 
-def update_messages(settings: Settings, action: str, ids: list[int] | None = None, sender: str | None = None, all_messages: bool = False, max_rows: int | None = None) -> int:
+def update_messages(settings: Settings, action: str, ids: list[int] | None = None, sender: str | None = None, all_messages: bool = False, max_rows: int | None = None, category: str | None = None) -> int:
     if ids:
         placeholders = ",".join("?" * len(ids))
         where, params = f" WHERE id IN ({placeholders})", list(ids)
@@ -296,6 +363,9 @@ def update_messages(settings: Settings, action: str, ids: list[int] | None = Non
             placeholders = ",".join("?" * len(rows))
             conn.execute(f"DELETE FROM deliveries WHERE message_id IN ({placeholders})", rows)
             cursor = conn.execute(f"DELETE FROM messages WHERE id IN ({placeholders})", rows)
+            return cursor.rowcount
+        if action == "category":
+            cursor = conn.execute(f"UPDATE messages SET category = ?, category_source = 'manual'{where}", [category, *params])
             return cursor.rowcount
         cursor = conn.execute(f"UPDATE messages SET is_read = ?{where}", [1 if action == "read" else 0, *params])
         return cursor.rowcount
@@ -333,7 +403,9 @@ def message_stats(settings: Settings, tz_offset_minutes: int = 0, days: int = 14
             "SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND created_at >= ?",
             (_utc_text(local_midnight),),
         ).fetchone()[0]
+        category_rows = conn.execute("SELECT category, COUNT(*) AS count FROM messages GROUP BY category").fetchall()
     counts = {row["bucket"]: row["count"] for row in per_day_rows}
+    by_category = {row["category"]: row["count"] for row in category_rows}
     per_day = []
     for i in range(days):
         day_start = start + i * 86400
@@ -348,7 +420,15 @@ def message_stats(settings: Settings, tz_offset_minutes: int = 0, days: int = 14
         "failed_deliveries_today": failed,
         "per_day": per_day,
         "per_device": [{"device": row["device"] or None, "count": row["count"]} for row in per_device_rows],
+        "per_category": [{"key": key, "label": CATEGORY_LABELS[key], "count": by_category.get(key, 0)} for key in CATEGORY_KEYS],
     }
+
+
+def category_counts(settings: Settings) -> list[dict]:
+    with connect(settings) as conn:
+        rows = conn.execute("SELECT category, COUNT(*) AS count FROM messages GROUP BY category").fetchall()
+    counts = {row["category"]: row["count"] for row in rows}
+    return [{"key": key, "label": CATEGORY_LABELS[key], "count": counts.get(key, 0)} for key in CATEGORY_KEYS]
 
 
 # ---------------------------------------------------------------- logs
@@ -433,6 +513,7 @@ def delete_device(settings: Settings, name: str) -> bool:
     with connect(settings) as conn:
         cursor = conn.execute("DELETE FROM devices WHERE name = ?", (name,))
         conn.execute("DELETE FROM heartbeats WHERE device_name = ?", (name,))
+        conn.execute("DELETE FROM watch_state WHERE device = ?", (name,))
         return cursor.rowcount > 0
 
 
@@ -495,6 +576,9 @@ def delete_channel(settings: Settings, channel_id: int) -> bool:
         for row in conn.execute("SELECT id, channel_ids FROM rules").fetchall():
             ids = [c for c in json.loads(row["channel_ids"]) if c != str(channel_id)]
             conn.execute("UPDATE rules SET channel_ids = ? WHERE id = ?", (json.dumps(ids), row["id"]))
+        for row in conn.execute("SELECT id, channels FROM watch_rules").fetchall():
+            ids = [c for c in json.loads(row["channels"]) if c != str(channel_id)]
+            conn.execute("UPDATE watch_rules SET channels = ? WHERE id = ?", (json.dumps(ids), row["id"]))
         return cursor.rowcount > 0
 
 
@@ -515,20 +599,20 @@ def list_rules(settings: Settings) -> list[dict]:
 def save_rule(settings: Settings, data: dict, rule_id: int | None = None) -> int:
     values = (
         data["name"], int(data["enabled"]), data["match_sender"], data["match_body"], data["match_device"],
-        int(data["otp_only"]), data["action"], json.dumps(data["channel_ids"]),
+        int(data["otp_only"]), data["action"], json.dumps(data["channel_ids"]), data.get("match_category", ""),
     )
     with connect(settings) as conn:
         if rule_id is None:
             position = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM rules").fetchone()[0]
             cursor = conn.execute(
-                "INSERT INTO rules (name, enabled, match_sender, match_body, match_device, otp_only, action, channel_ids, position) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO rules (name, enabled, match_sender, match_body, match_device, otp_only, action, channel_ids, match_category, position) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, position),
             )
             return cursor.lastrowid
         conn.execute(
             "UPDATE rules SET name = ?, enabled = ?, match_sender = ?, match_body = ?, match_device = ?, otp_only = ?, "
-            "action = ?, channel_ids = ? WHERE id = ?",
+            "action = ?, channel_ids = ?, match_category = ? WHERE id = ?",
             (*values, rule_id),
         )
         return rule_id
@@ -543,6 +627,118 @@ def reorder_rules(settings: Settings, ids: list[int]) -> None:
     with connect(settings) as conn:
         for position, rule_id in enumerate(ids, start=1):
             conn.execute("UPDATE rules SET position = ? WHERE id = ?", (position, rule_id))
+
+
+# ---------------------------------------------------------------- sorting (category) rules
+
+def _category_rule_row(row: sqlite3.Row) -> dict:
+    item = dict(row)
+    item["enabled"] = bool(item["enabled"])
+    return item
+
+
+def list_category_rules(settings: Settings) -> list[dict]:
+    with connect(settings) as conn:
+        rows = conn.execute("SELECT * FROM category_rules ORDER BY position, id").fetchall()
+    return [_category_rule_row(row) for row in rows]
+
+
+def save_category_rule(settings: Settings, data: dict, rule_id: int | None = None) -> int:
+    values = (data["name"], int(data["enabled"]), data["match_sender"], data["match_body"], data["category"])
+    with connect(settings) as conn:
+        if rule_id is None:
+            position = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM category_rules").fetchone()[0]
+            cursor = conn.execute(
+                "INSERT INTO category_rules (name, enabled, match_sender, match_body, category, position, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (*values, position, _utc_text()),
+            )
+            return cursor.lastrowid
+        conn.execute(
+            "UPDATE category_rules SET name = ?, enabled = ?, match_sender = ?, match_body = ?, category = ? WHERE id = ?",
+            (*values, rule_id),
+        )
+        return rule_id
+
+
+def delete_category_rule(settings: Settings, rule_id: int) -> bool:
+    with connect(settings) as conn:
+        return conn.execute("DELETE FROM category_rules WHERE id = ?", (rule_id,)).rowcount > 0
+
+
+# ---------------------------------------------------------------- phone watch rules
+
+def _watch_row(row: sqlite3.Row) -> dict:
+    item = dict(row)
+    item["channels"] = json.loads(item["channels"])
+    item["enabled"] = bool(item["enabled"])
+    item["require_not_charging"] = bool(item["require_not_charging"])
+    item["notify_recovery"] = bool(item["notify_recovery"])
+    return item
+
+
+def list_watch_rules(settings: Settings) -> list[dict]:
+    with connect(settings) as conn:
+        rows = conn.execute("SELECT * FROM watch_rules ORDER BY id").fetchall()
+        states = conn.execute("SELECT rule_id, device, tripped, value, last_fired_ts, updated_ts FROM watch_state").fetchall()
+    rules = [_watch_row(row) for row in rows]
+    by_rule: dict[int, list[dict]] = {}
+    for row in states:
+        by_rule.setdefault(row["rule_id"], []).append(dict(row))
+    for rule in rules:
+        rule["states"] = sorted(by_rule.get(rule["id"], []), key=lambda s: (s["device"] or ""))
+    return rules
+
+
+def get_watch_rule(settings: Settings, rule_id: int) -> dict | None:
+    with connect(settings) as conn:
+        row = conn.execute("SELECT * FROM watch_rules WHERE id = ?", (rule_id,)).fetchone()
+    return _watch_row(row) if row else None
+
+
+def save_watch_rule(settings: Settings, data: dict, rule_id: int | None = None) -> int:
+    values = (
+        data["name"], data.get("device") or None, data["metric"], data["operator"], float(data["threshold"]),
+        int(data.get("require_not_charging", False)), json.dumps(data.get("channels", [])),
+        int(data.get("repeat_minutes", 0)), int(data.get("notify_recovery", True)), int(data["enabled"]),
+    )
+    with connect(settings) as conn:
+        if rule_id is None:
+            cursor = conn.execute(
+                "INSERT INTO watch_rules (name, device, metric, operator, threshold, require_not_charging, channels, "
+                "repeat_minutes, notify_recovery, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*values, _utc_text()),
+            )
+            return cursor.lastrowid
+        conn.execute(
+            "UPDATE watch_rules SET name = ?, device = ?, metric = ?, operator = ?, threshold = ?, require_not_charging = ?, "
+            "channels = ?, repeat_minutes = ?, notify_recovery = ?, enabled = ? WHERE id = ?",
+            (*values, rule_id),
+        )
+        # The condition may have changed, so forget the old tripped state and re-check on the next heartbeat
+        conn.execute("DELETE FROM watch_state WHERE rule_id = ?", (rule_id,))
+        return rule_id
+
+
+def delete_watch_rule(settings: Settings, rule_id: int) -> bool:
+    with connect(settings) as conn:
+        cursor = conn.execute("DELETE FROM watch_rules WHERE id = ?", (rule_id,))
+        conn.execute("DELETE FROM watch_state WHERE rule_id = ?", (rule_id,))
+        return cursor.rowcount > 0
+
+
+def set_watch_states(settings: Settings, updates: list[tuple[int, str, bool, float | None, float | None]]) -> None:
+    """Record tripped state for several rules in one transaction (a heartbeat touches them all)."""
+    if not updates:
+        return
+    now = time.time()
+    with connect(settings) as conn:
+        conn.executemany(
+            "INSERT INTO watch_state (rule_id, device, tripped, value, last_fired_ts, updated_ts) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(rule_id, device) DO UPDATE SET tripped = excluded.tripped, value = excluded.value, "
+            "last_fired_ts = excluded.last_fired_ts, updated_ts = excluded.updated_ts",
+            [(rule_id, device, int(tripped), value, fired_ts, now) for rule_id, device, tripped, value, fired_ts in updates],
+        )
 
 
 # ---------------------------------------------------------------- retention
