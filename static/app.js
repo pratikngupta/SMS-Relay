@@ -710,11 +710,14 @@ function messageHtml(m) {
   const date = new Date(m.received_ts * 1000);
   return `
     <article class="letter${m.is_read ? "" : " unread"}" data-id="${m.id}">
-      <div class="postmark" aria-hidden="true">${escapeHtml(dayFmt.format(date))}<b>${escapeHtml(clockFmt.format(date))}</b></div>
+      <div class="when">
+        ${m.is_read ? "" : '<span class="sr-only">Unread message</span>'}
+        <b title="${escapeHtml(fullTime(m.received_ts))}">${escapeHtml(clockFmt.format(date))}</b>
+        <span>${escapeHtml(dayFmt.format(date))}</span>
+      </div>
       <div>
         <div class="letter-top">
           ${showSender ? `<button class="letter-from" data-open-sender="${escapeHtml(m.sender)}" type="button">${escapeHtml(m.sender)}</button>` : ""}
-          <span class="letter-time">${m.is_read ? "" : '<span class="sr-only">Unread, </span>'}${timeTag(m.received_ts)}</span>
           ${categoryStamp(m)}
         </div>
         ${m.otp_code ? `<button class="otp" type="button" data-copy="${escapeHtml(m.otp_code)}" aria-label="Copy code ${escapeHtml(m.otp_code)}"><span class="digits">${escapeHtml(m.otp_code)}</span><span class="hint">${icon("copy")}Copy</span></button>` : ""}

@@ -319,20 +319,19 @@ textarea.input { resize: vertical; min-height: 72px; line-height: 1.45; }
 .thread-back { display: none; }
 .thread { flex: 1; overflow-y: auto; padding: 4px 22px 24px; }
 
-/* a message is a letter: postmark on the left, text on the right */
+/* a message is a letter: its arrival time sits in the left rail, text on the right */
 .letter { position: relative; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 18px; padding: 20px 0; border-bottom: 1px dashed var(--rule); }
 .letter:last-child { border-bottom: 0; }
-.postmark {
-  width: 60px; height: 60px; border-radius: 50%; border: 1.5px solid var(--ink-3); outline: 1px solid var(--ink-3); outline-offset: -6px;
-  display: grid; place-content: center; text-align: center; color: var(--ink-3);
-  font-size: 10.5px; line-height: 1.15; font-weight: 700; transform: rotate(-9deg); margin-top: 2px;
+.when { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; color: var(--ink-3); font-size: var(--t-xs); }
+.when b { font: 700 var(--t-sm)/1.1 var(--display); color: var(--ink-2); letter-spacing: -0.01em; }
+.letter.unread .when b { color: var(--air-blue); }
+.letter.unread .when b::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--air-blue); margin-right: 6px; vertical-align: 1px;
 }
-.postmark b { display: block; font: 750 var(--t-sm)/1.1 var(--display); letter-spacing: -0.01em; }
-.letter.unread .postmark { border-color: var(--air-blue); outline-color: var(--air-blue); color: var(--air-blue); }
 .letter-top { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; min-width: 0; }
 .letter-from { border: 0; background: none; padding: 0; color: var(--ink); font: 700 var(--t-md)/1.3 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.letter-from:hover { color: var(--air-blue); text-decoration: underline; }
-.letter-time { color: var(--ink-3); font-size: var(--t-xs); white-space: nowrap; }
 .letter-body { max-width: var(--measure); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-md); line-height: 1.55; }
 .otp {
   display: inline-flex; align-items: center; gap: 12px; margin: 4px 0 10px; padding: 6px 12px 6px 14px;
@@ -621,9 +620,8 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .inbox:not(.thread-open) .thread-pane { display: none; }
   .thread-back { display: inline-grid; }
   .thread { overflow: visible; padding: 0 16px 16px; }
-  .letter { grid-template-columns: 48px minmax(0, 1fr); gap: 12px; }
-  .postmark { width: 46px; height: 46px; font-size: 9px; outline-offset: -5px; }
-  .postmark b { font-size: 12px; }
+  .letter { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; }
+  .when b { font-size: var(--t-xs); }
   .letter-actions { opacity: 1; position: static; grid-column: 2; justify-content: flex-start; margin: 6px 0 0 -6px; background: none; }
   .flow { grid-template-columns: minmax(0, 1fr); }
   .try-fields, .field-row { grid-template-columns: minmax(0, 1fr); }
