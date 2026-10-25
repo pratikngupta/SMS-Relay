@@ -235,7 +235,7 @@ textarea.input { resize: vertical; min-height: 72px; line-height: 1.45; }
 .strip-battery, .strip-signal, .strip-watch { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); }
 .strip-battery strong, .strip-signal strong, .strip-watch strong { color: var(--ink); font-weight: 650; }
 .strip-battery .i, .strip-signal .i, .strip-watch .i { color: var(--ink-3); }
-// Only the signal and watch chips can be "warn": low battery is shown by the glyph fill.
+/* Only the signal and watch chips can be "warn": low battery is shown by the glyph fill. */
 .strip-signal.warn strong, .strip-watch.warn strong { color: var(--air-red); }
 .battery-glyph { width: 30px; height: 15px; flex: 0 0 auto; }
 .battery-glyph .case { fill: none; stroke: var(--ink-2); stroke-width: 1.4; }
@@ -427,6 +427,15 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .chart-table th { color: var(--ink-3); font-weight: 600; }
 
 /* ------------------------------------------------------------------ routing flow */
+/* The rules page's own in-page nav. It sticks at the same height as .settings-index so both
+   indices sit just below the fixed topbar. Pinned, it is a solid band — one row at desktop width,
+   two once the buttons wrap — so a jump has to land below it and the sticky phone column parks
+   below it too. The background is not decoration: transparent gaps between the buttons would show
+   rule cards cut through the middle of the nav. */
+.rules-index { position: sticky; top: 84px; z-index: 3; display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; background: var(--paper); border-bottom: 1px solid var(--rule); }
+.rules-index button { border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 7px 12px; background: var(--sheet); color: var(--ink-2); font-weight: 600; }
+.rules-index button:hover { border-color: var(--ink-2); color: var(--ink); }
+.flow, .try, .rule-block { scroll-margin-top: 130px; }
 .flow { position: relative; display: grid; grid-template-columns: 200px minmax(0, 1.25fr) minmax(0, 1fr); gap: 0 72px; align-items: start; }
 .flow-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .flow-wires path { fill: none; stroke: var(--rule-strong); stroke-width: 1.6; }
@@ -434,7 +443,8 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .flow-wires path.lit { stroke: var(--air-blue); stroke-width: 2.6; }
 .flow-wires path.dim { opacity: 0.25; }
 .flow-col h2 { font-size: var(--t-lg); margin-bottom: 12px; }
-.flow-source { position: sticky; top: 80px; }
+/* Below the pinned index band (84→122), so the phone column parks under it rather than behind it. */
+.flow-source { position: sticky; top: 130px; }
 .node { position: relative; z-index: 1; display: block; width: 100%; padding: 12px 14px; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--sheet); text-align: left; color: var(--ink); }
 .node.lit { border-color: var(--air-blue); box-shadow: 0 0 0 3px var(--air-blue-soft); }
 .node.off { opacity: 0.6; border-style: dashed; }
@@ -521,7 +531,7 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
    start, so 75 would clip the dot's right edge.) */
 .timeline { position: relative; }
 .timeline::before { content: ""; position: absolute; left: 72px; top: 10px; bottom: 10px; width: 1px; background: var(--rule); }
-// Nothing logged means no dots, so the rail has nothing to run through.
+/* Nothing logged means no dots, so the rail has nothing to run through. */
 .timeline:not(:has(.log))::before { display: none; }
 .day { margin-top: 22px; }
 .day h2 { position: sticky; top: 60px; z-index: 2; padding: 8px 0; background: var(--paper); font-size: var(--t-lg); }
@@ -552,7 +562,7 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .copy-field { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .copy-field .input { flex: 1; min-width: 200px; }
 .mono-ish { font-family: var(--code); font-size: 13px; }
-// A hairline rule, not a coloured tab: `.note` is help text, not a status card.
+/* A hairline rule, not a coloured tab: `.note` is help text, not a status card. */
 .note { padding: 10px 12px; border-left: 1px solid var(--rule-strong); background: var(--sheet); color: var(--ink-2); font-size: var(--t-xs); }
 .note.ok { border-left-color: var(--good); color: var(--ink); }
 .note.ok::before { content: "✓ "; }
@@ -627,6 +637,9 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .nav-item .badge { position: absolute; top: 0; left: 54%; font-size: 10px; min-width: 17px; line-height: 17px; padding: 0 5px; }
   .main { padding: 18px 16px calc(92px + env(safe-area-inset-bottom)); }
   .view-head h1 { font-size: var(--t-2xl); }
+  .rules-index { top: 60px; overflow-x: auto; }
+  /* At this width the index wraps to two rows, so its band is taller and jumps need more room. */
+  .flow, .try, .rule-block { scroll-margin-top: 150px; }
   .strip-line h2 { font-size: var(--t-xl); }
   .strip-spark { width: 140px; text-align: left; }
   .code-card { grid-template-columns: minmax(0, 1fr); padding: 18px; gap: 16px; }

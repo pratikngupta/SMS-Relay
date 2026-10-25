@@ -115,6 +115,27 @@ export const cases = [
     check: "getComputedStyle(document.querySelector('.sort-rule')).gridTemplateColumns.split(' ').length === 1" },
   { name: "try-fields-collapses-midwidth", view: "rules", width: 1000, height: 900,
     check: "getComputedStyle(document.querySelector('.try-fields')).gridTemplateColumns.split(' ').length === 2" },
+  // The rules page index: four entries, each pointing at a section that actually exists, and it
+  // has to survive the mobile collapse (unlike the settings index, which is dropped below 1060px).
+  { name: "rules-index-present", view: "rules",
+    check: "document.querySelectorAll('.rules-index [data-section]').length === 4" },
+  { name: "rules-index-targets-exist", view: "rules",
+    check: "[...document.querySelectorAll('.rules-index [data-section]')].every(b => document.getElementById(b.dataset.section))" },
+  { name: "rules-index-visible-mobile", view: "rules", width: 390, height: 844,
+    check: "getComputedStyle(document.querySelector('.rules-index')).display !== 'none'" },
+  // Pinned over the flow, the index has to be a solid band: transparent gaps between the buttons
+  // would show rule cards cut through the middle of the nav.
+  { name: "rules-index-band-is-opaque", view: "rules",
+    check: "getComputedStyle(document.querySelector('.rules-index')).backgroundColor === getComputedStyle(document.body).backgroundColor" },
+  // scroll-margin-top has to clear the pinned band (84→122 desktop, 60→141 once the buttons wrap),
+  // or a jump leaves the section's heading underneath the nav the user just clicked. The sticky
+  // phone column parks below the band for the same reason.
+  { name: "rules-index-jump-clears-the-band", view: "rules", settle: 2000,
+    setup: "document.querySelector('.rules-index [data-section=\"flow\"]').click()",
+    check: "(() => { const band = document.querySelector('.rules-index').getBoundingClientRect().bottom; return document.getElementById('flow').getBoundingClientRect().top >= band && document.querySelector('#flowSource').getBoundingClientRect().top >= band; })()" },
+  { name: "rules-index-jump-clears-the-band-mobile", view: "rules", width: 390, height: 844, settle: 2000,
+    setup: "document.querySelector('.rules-index [data-section=\"previewForm\"]').click()",
+    check: "document.getElementById('previewForm').getBoundingClientRect().top >= document.querySelector('.rules-index').getBoundingClientRect().bottom" },
   // The fixture fills three of the five categories, so a zero-count chip is always present to hide.
   { name: "empty-category-chips-hidden", view: "inbox",
     check: "[...document.querySelectorAll('#categoryChips button')].every(b => b.dataset.category === '' || !!b.querySelector('.chip-count'))" },
@@ -123,6 +144,10 @@ export const cases = [
     check: "!!document.querySelector('.watch-meta') && getComputedStyle(document.querySelector('.watch-meta')).color === getComputedStyle(document.querySelector('.watch-says')).color" },
   { name: "timeline-has-rule", view: "activity",
     check: "getComputedStyle(document.querySelector('.timeline'), '::before').content !== 'none'" },
+  // CSS has no `//` comments: a bare `// line` swallows the rule that follows it, so a style that
+  // looks written is silently dead. This pins one of those rules by its computed value.
+  { name: "settings-note-hairline", view: "settings",
+    check: "getComputedStyle(document.querySelector('.note')).padding === '10px 12px'" },
   { name: "grow-class-gone", view: "rules",
     check: "document.querySelector('#previewForm .field.grow') === null" },
   // Registers a third phone, so it has to run last: every later case would see three devices.

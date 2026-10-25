@@ -379,3 +379,10 @@ $("#previewForm").addEventListener("submit", async (event) => {
     highlightRoute(result);
   } catch (error) { out.textContent = error.message; }
 });
+
+// The rules page index jumps to a section; scroll-margin-top on the targets keeps the sticky
+// index from covering what you jumped to.
+for (const button of $$(".rules-index [data-section]")) {
+  button.addEventListener("click", () =>
+    document.getElementById(button.dataset.section)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}

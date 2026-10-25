@@ -136,6 +136,13 @@
         <p>Every SMS is saved to your inbox. Rules decide what happens next: where a message goes, how it is sorted, and when the phone itself should speak up.</p>
       </header>
 
+      <nav class="rules-index" aria-label="Rules sections">
+        <button type="button" data-section="flow">Where messages go</button>
+        <button type="button" data-section="previewForm">Try a message</button>
+        <button type="button" data-section="watchSection">Phone watch</button>
+        <button type="button" data-section="sortSection">Message sorting</button>
+      </nav>
+
       <div class="flow" id="flow">
         <svg class="flow-wires" id="flowWires" aria-hidden="true"></svg>
         <div class="flow-col flow-source" id="flowSource"></div>
@@ -166,7 +173,7 @@
         <p class="try-result" id="previewResult" aria-live="polite"></p>
       </form>
 
-      <section class="rule-block" aria-labelledby="watchTitle">
+      <section class="rule-block" id="watchSection" aria-labelledby="watchTitle">
         <div class="block-head">
           <h2 id="watchTitle">Phone watch</h2>
           <p>Every check-in reports battery, temperature, storage, signal and more. Each alert is checked against those numbers and sent to the channels you choose.</p>
@@ -176,7 +183,7 @@
         <ul class="watch-list" id="watchList"></ul>
       </section>
 
-      <section class="rule-block" aria-labelledby="sortTitle">
+      <section class="rule-block" id="sortSection" aria-labelledby="sortTitle">
         <div class="block-head">
           <h2 id="sortTitle">Message sorting</h2>
           <p>Every SMS is sorted into a category as it arrives. Rules here override the built-in sorting, and a category you set by hand always wins.</p>
