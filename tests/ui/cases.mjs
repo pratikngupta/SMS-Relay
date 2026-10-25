@@ -100,6 +100,19 @@ export const cases = [
   { name: "desktop-conv-list-visible", view: "inbox", width: 1440, height: 1000,
     setup: "document.querySelector('.conv:not(.all)').click()",
     check: "getComputedStyle(document.querySelector('.conv-list')).display !== 'none'" },
+  // The rules flow stacks to one column below 760px, so the node cards have to lose their
+  // side columns too; "Try a message" pairs up at midwidth, before the full collapse.
+  { name: "rule-node-collapses", view: "rules", width: 700, height: 900,
+    check: "getComputedStyle(document.querySelector('.rule-node')).gridTemplateColumns.split(' ').length === 1" },
+  { name: "channel-node-collapses", view: "rules", width: 700, height: 900,
+    check: "getComputedStyle(document.querySelector('.channel-node')).gridTemplateColumns.split(' ').length === 1" },
+  { name: "sort-rule-collapses", view: "rules", width: 700, height: 900,
+    check: "getComputedStyle(document.querySelector('.sort-rule')).gridTemplateColumns.split(' ').length === 1" },
+  { name: "try-fields-collapses-midwidth", view: "rules", width: 1000, height: 900,
+    check: "getComputedStyle(document.querySelector('.try-fields')).gridTemplateColumns.split(' ').length === 2" },
+  // The fixture fills three of the five categories, so a zero-count chip is always present to hide.
+  { name: "empty-category-chips-hidden", view: "inbox",
+    check: "[...document.querySelectorAll('#categoryChips button')].every(b => b.dataset.category === '' || !!b.querySelector('.chip-count'))" },
   // Registers a third phone, so it has to run last: every later case would see three devices.
   // ui-check.sh starts the relay with SMS_API_TOKEN=tokA, which is the token this heartbeat uses.
   { name: "device-event-redraws-wires", view: "rules", devices: 2,

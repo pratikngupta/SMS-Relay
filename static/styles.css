@@ -597,6 +597,8 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .settings-index { display: none; }
   .phone-body { grid-template-columns: minmax(0, 1fr); }
+  .try-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .field-row { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   /* backdrop-filter would make the fixed bottom nav position relative to the header */
@@ -634,6 +636,10 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .when b { font-size: var(--t-xs); }
   .letter-actions { opacity: 1; position: static; grid-column: 2; justify-content: flex-start; margin: 6px 0 0 -6px; background: none; }
   .flow { grid-template-columns: minmax(0, 1fr); }
+  .rule-node, .channel-node, .sort-rule { grid-template-columns: minmax(0, 1fr); }
+  /* Collapsing the channel node to one track leaves its tags and actions hanging in a column
+     that no longer exists — that conjures an implicit second one. */
+  .channel-tags, .channel-actions { grid-column: 1; }
   .try-fields, .field-row { grid-template-columns: minmax(0, 1fr); }
   .rule-block { margin-top: 22px; padding: 18px 0 26px; }
   .watch-card { grid-template-columns: minmax(0, 1fr); }

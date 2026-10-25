@@ -28,7 +28,9 @@ export function renderCategoryChips() {
   const total = (state.categories || []).reduce((sum, c) => sum + c.count, 0);
   const chip = (key, label, count) =>
     `<button type="button" data-category="${escapeHtml(key)}" class="${state.category === key ? "active" : ""}">${escapeHtml(label)}${count ? ` <span class="chip-count">${count}</span>` : ""}</button>`;
-  $("#categoryChips").innerHTML = chip("", "All", total) + (state.categories || []).map((c) => chip(c.key, c.label, c.count)).join("");
+  // Only categories the archive actually holds are offered: an empty one is a chip that can
+  // only ever say "no matches". The All chip stays regardless.
+  $("#categoryChips").innerHTML = chip("", "All", total) + (state.categories || []).filter((c) => c.count > 0).map((c) => chip(c.key, c.label, c.count)).join("");
 }
 
 export function renderSortSummary() {
