@@ -625,7 +625,8 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .copied-stamp { right: 16px; top: 64px; }
   .inbox { grid-template-columns: minmax(0, 1fr); height: auto; border-radius: var(--radius); }
   .conv-pane { border-right: 0; }
-  .inbox.thread-open .conv-pane { display: none; }
+  .inbox.thread-open .conv-pane { border-right: 0; }
+  .inbox.thread-open .conv-list { display: none; }
   .inbox:not(.thread-open) .thread-pane { display: none; }
   .thread-back { display: inline-grid; }
   .thread { overflow: visible; padding: 0 16px 16px; }

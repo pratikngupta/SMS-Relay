@@ -89,4 +89,25 @@ export const cases = [
   { name: "codes-panel-dismiss-persist", view: "inbox",
     setup: "localStorage.removeItem('smsRelayDismissedCodes')",
     check: '!!document.querySelector("#codeHero .codes-empty")' },
+  // On mobile the inbox is one column: opening a thread hides the conversation list but the
+  // search and filters have to stay reachable above it.
+  { name: "mobile-tools-visible", view: "inbox", width: 390, height: 844,
+    setup: "document.querySelector('.conv:not(.all)').click()",
+    check: "getComputedStyle(document.querySelector('.conv-pane')).display !== 'none' && getComputedStyle(document.querySelector('.conv-tools')).display !== 'none'" },
+  { name: "mobile-conv-list-hidden", view: "inbox", width: 390, height: 844,
+    setup: "document.querySelector('.conv:not(.all)').click()",
+    check: "getComputedStyle(document.querySelector('.conv-list')).display === 'none'" },
+  { name: "desktop-conv-list-visible", view: "inbox", width: 1440, height: 1000,
+    setup: "document.querySelector('.conv:not(.all)').click()",
+    check: "getComputedStyle(document.querySelector('.conv-list')).display !== 'none'" },
+  // Registers a third phone, so it has to run last: every later case would see three devices.
+  // ui-check.sh starts the relay with SMS_API_TOKEN=tokA, which is the token this heartbeat uses.
+  { name: "device-event-redraws-wires", view: "rules", devices: 2,
+    setup: "fetch('/api/heartbeat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tokA' }, body: JSON.stringify({ type: 'heartbeat', device_name: 'Nexus One', battery_level: 55, latency_ms: 30, timestamp: Date.now() }) })",
+    check: "document.querySelectorAll('#flowSource .source-node').length === 3 && document.querySelector('#flowSource .source-node[data-node=\"src-0\"] strong').textContent === 'Nexus One' && !!document.querySelector('#flowWires path[data-from=\"src-0\"][data-to=\"fallback\"]')" },
+  // A flow redraw throws away the wires, so a preview highlight that is still live has to be
+  // re-applied to the new ones — and re-keyed to the phone that actually fed the rule.
+  { name: "redraw-keeps-the-preview-highlight", view: "rules", devices: 2,
+    setup: "const form = document.querySelector('#previewForm'); form.elements.sender.value = 'HDFC Bank'; form.elements.message.value = 'Your OTP is 12345'; form.elements.device_name.value = 'Samsung Galaxy S22'; form.requestSubmit(); fetch('/api/heartbeat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tokA' }, body: JSON.stringify({ type: 'heartbeat', device_name: 'Nexus One', battery_level: 55, latency_ms: 30, timestamp: Date.now() }) })",
+    check: "document.querySelectorAll('#flowSource .source-node').length === 3 && [...document.querySelectorAll('#flowWires path.lit')].map(p => `${p.dataset.from}>${p.dataset.to}`).sort().join() === 'rule-1>ch-email,src-1>rule-1'" },
 ];
