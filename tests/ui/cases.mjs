@@ -29,4 +29,23 @@ export const cases = [
   { name: "seed-codes", view: "inbox", check: 'document.querySelectorAll(".otp").length === 2' },
   { name: "seed-category-low", view: "inbox",
     check: '[...document.querySelectorAll(".letter")].some((l) => l.textContent.includes("Order #4412") && l.querySelector(".cat-stamp")?.textContent.includes("Not important"))' },
+  { name: "codes-panel-above-strip", view: "inbox",
+    check: 'document.querySelector("#view-inbox").children[0].id === "codeHero"' },
+  { name: "codes-panel-live-card", view: "inbox",
+    check: '!!document.querySelector("#codeHero .code-digits") && !!document.querySelector("#codeHero .ring")' },
+  { name: "codes-panel-recent-list", view: "inbox",
+    check: 'document.querySelectorAll("#codeHero .code-list li").length === 1' },
+  // The seeded sorting rule puts the Amazon message in "low"; spam is never seeded, so this
+  // filters on a category the fixture actually produces (Task 9 hides zero-count chips).
+  { name: "codes-panel-unfiltered", view: "inbox",
+    setup: "document.querySelector('#categoryChips button[data-category=\"low\"]').click()",
+    check: '!!document.querySelector("#codeHero .code-digits")' },
+  { name: "codes-panel-expired", view: "inbox",
+    setup: 'document.querySelector("[data-hero-dismiss]").click()',
+    check: '!!document.querySelector("#codeHero .code-digits") && !document.querySelector("#codeHero .ring") && /ago/i.test(document.querySelector("#codeHero .code-meta").textContent)' },
+  { name: "codes-panel-empty", view: "inbox",
+    setup: 'document.querySelector("[data-hero-dismiss]").click(); document.querySelector("[data-hero-dismiss]").click()',
+    check: '!!document.querySelector("#codeHero .codes-empty") && getComputedStyle(document.querySelector("#codeHero")).backgroundImage === "none"' },
+  { name: "codes-panel-dark-contrast", view: "inbox", dark: true,
+    check: '!!document.querySelector("#codeHero .code-card")' },
 ];

@@ -25,7 +25,7 @@ export const state = {
   selectedDevice: null, // phone shown in the strip and on the Phone page
   stripHistory: [],
   historyHours: 72,
-  latestCode: null,
+  recentCodes: [],
   dismissedCodes: new Set(),
   channels: [],
   channelTypes: {},

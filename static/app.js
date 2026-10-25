@@ -9,7 +9,7 @@ import { loadCategories } from "./lib/categories.js?v=12";
 import { loadAlerts } from "./lib/alerts.js?v=12";
 import { connectEvents } from "./lib/events.js?v=12";
 import { loadConversations, loadMessages } from "./views/inbox.js?v=12";
-import { loadLatestCode, tickCodeHero } from "./views/code-hero.js?v=12";
+import { loadCodes, tickCodeHero } from "./views/code-hero.js?v=12";
 import { loadHistory, renderPhone } from "./views/phone.js?v=12";
 import { drawWires, loadForwarding } from "./views/routing.js?v=12";
 import "./views/watch.js?v=12"; // registers the alert/sorting modal and list listeners
@@ -106,7 +106,7 @@ export async function boot() {
     return;
   }
   renderIdentity();
-  await Promise.all([loadStats(), loadConversations(), loadMessages(), loadDevices(), loadLatestCode(), loadCategories(), loadAlerts()]);
+  await Promise.all([loadStats(), loadConversations(), loadMessages(), loadDevices(), loadCodes(), loadCategories(), loadAlerts()]);
   setView(resolveView(location.hash) || "inbox");
   loadStripHistory();
   connectEvents();

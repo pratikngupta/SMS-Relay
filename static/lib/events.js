@@ -6,7 +6,7 @@ import { loadDevices, loadStripHistorySoon, renderDeviceOptions, renderPhoneStri
 import { loadCategoriesSoon } from "./categories.js?v=12";
 import { loadAlertsSoon } from "./alerts.js?v=12";
 import { refreshCounts, renderThread, scheduleMarkRead } from "../views/inbox.js?v=12";
-import { renderCodeHero } from "../views/code-hero.js?v=12";
+import { loadCodes, renderCodeHero } from "../views/code-hero.js?v=12";
 import { loadHistory, loadHistorySoon, renderPhone } from "../views/phone.js?v=12";
 import { renderRoutingFlow } from "../views/routing.js?v=12";
 import { renderLogs } from "../views/activity.js?v=12";
@@ -33,6 +33,8 @@ export function connectEvents() {
     setLive(true, "Live");
     clearInterval(pollTimer);
     pollTimer = null;
+    // SSE never replays events dropped while the subscriber's queue was full, so refetch on connect.
+    loadCodes();
   });
   source.addEventListener("message", (event) => {
     const m = JSON.parse(event.data);
@@ -42,8 +44,8 @@ export function connectEvents() {
       scheduleMarkRead();
     }
     refreshCounts();
-    if (m.otp_code) {
-      state.latestCode = m;
+    if (m.otp_code && !state.dismissedCodes.has(m.id) && !state.recentCodes.some((x) => x.id === m.id)) {
+      state.recentCodes.unshift(m);
       renderCodeHero({ arrived: true });
     }
     // The hero already announces codes on the inbox; toast everything else (and codes elsewhere)
@@ -111,6 +113,7 @@ export function connectEvents() {
     // EventSource retries on its own; meanwhile poll so the page never goes stale
     if (!pollTimer) pollTimer = setInterval(() => {
       refreshCounts();
+      loadCodes();
       loadDevices().then(() => {
         if (state.view === "phone") { renderPhone(); loadHistory(); }
         if (state.view === "rules" && state.channels.length) renderRoutingFlow();
