@@ -65,6 +65,33 @@ export const cases = [
   { name: "seed-no-phones", view: "inbox", devices: 0,
     check: '!!document.querySelector("#phoneStrip .strip-empty") && document.querySelectorAll("#deviceFilter option").length === 1' },
   { name: "seed-delivery-trail", view: "inbox", check: '!!document.querySelector(".letter-trail .sent") && !!document.querySelector(".letter-trail .failed")' },
+  // A retried forward leaves several attempts for the same channel. Only a channel that tried
+  // more than once gets an expander: a one-row expander is a click that shows nothing the
+  // collapsed line already says. The retried trail is seeded on the HDFC message (seed.sh), and
+  // the conversation list is ordered by message id, not arrival, so the sender is named.
+  { name: "attempt-history-present", view: "inbox",
+    setup: "document.querySelector('.conv[data-sender=\"HDFC Bank\"]').click()",
+    check: "document.querySelectorAll('.letter details.attempts').length === 1" },
+  // seed.sh gives ntfy two attempts and email one, so the expander holds exactly two rows.
+  { name: "attempt-history-rows", view: "inbox",
+    setup: "document.querySelector('.conv[data-sender=\"HDFC Bank\"]').click()",
+    check: "document.querySelectorAll('.letter details.attempts li').length === 2" },
+  // relTime() reads "just now" seconds after seeding, so the rows have no digits to match. What
+  // has to hold is that every row carries a real, parseable timestamp (a failed date parse
+  // leaves data-ts empty) and that the newest attempt is listed first.
+  { name: "attempt-history-times", view: "inbox",
+    setup: "document.querySelector('.conv[data-sender=\"HDFC Bank\"]').click()",
+    check: "(() => { const stamps = [...document.querySelectorAll('.letter details.attempts li time')].map((t) => Number(t.dataset.ts)); return stamps.length === 2 && stamps.every((ts) => ts > 0) && stamps[0] > stamps[1]; })()" },
+  // Seen across the whole inbox, only the retried channel expands: the single-attempt channel
+  // and the three messages with no deliveries at all stay collapsed.
+  { name: "no-expander-for-single-send", view: "inbox",
+    setup: "document.querySelector('.conv.all').click()",
+    check: "(() => { const letters = [...document.querySelectorAll('.letter')]; return letters.length === 4 && letters.filter((l) => l.querySelector('details.attempts')).length === 1; })()" },
+  // Clicking the summary has to actually open the history. The click is deferred because the
+  // conversation click re-renders the thread, and opening the old node would be thrown away.
+  { name: "attempt-history-opens", view: "inbox", settle: 1200,
+    setup: "document.querySelector('.conv[data-sender=\"HDFC Bank\"]').click(); setTimeout(() => document.querySelector('.letter details.attempts summary').click(), 400)",
+    check: "!!document.querySelector('.letter details.attempts[open]') && document.querySelectorAll('.letter details.attempts li').length === 2" },
   { name: "seed-codes", view: "inbox", check: 'document.querySelectorAll(".otp").length === 2' },
   { name: "seed-category-low", view: "inbox",
     check: '[...document.querySelectorAll(".letter")].some((l) => l.textContent.includes("Order #4412") && l.querySelector(".cat-stamp")?.textContent.includes("Not important"))' },

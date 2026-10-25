@@ -101,10 +101,13 @@ done
 
 # The relay has no channels configured in a throwaway copy, so no delivery rows exist yet.
 # Give the newest message a trail two phones can actually read: two failed attempts and one
-# success, the shape a resend leaves behind.
+# success, the shape a resend leaves behind. The retried attempts get distinct times, oldest
+# first — deliveries are read in id order, so identical timestamps would make the attempt
+# history indistinguishable.
+FIRST_SEC=$((NOW_MS / 1000))
 sqlite3 sms_archive.db "INSERT INTO deliveries (message_id, channel, status, error, created_at) VALUES
-  ($first_id, 'ntfy', 'failed', 'Connection refused', '$NOW_TEXT'),
-  ($first_id, 'ntfy', 'failed', 'Connection refused', '$NOW_TEXT'),
+  ($first_id, 'ntfy', 'failed', 'Connection refused', datetime($FIRST_SEC - 90, 'unixepoch') || ' UTC'),
+  ($first_id, 'ntfy', 'failed', 'Connection refused', datetime($FIRST_SEC - 60, 'unixepoch') || ' UTC'),
   ($first_id, 'email', 'sent', NULL, '$NOW_TEXT');"
 
 # The Rules page is empty on a fresh install, so seed a watch rule too.

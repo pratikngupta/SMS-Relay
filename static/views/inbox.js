@@ -80,15 +80,36 @@ export async function loadMessages({ append = false } = {}) {
 }
 
 export function deliveryTrail(deliveries) {
-  // Latest attempt per channel
-  const latest = new Map();
-  for (const d of deliveries || []) latest.set(d.channel, d);
-  const sent = [...latest.values()].filter((d) => d.status === "sent").map((d) => escapeHtml(d.channel));
-  const failed = [...latest.values()].filter((d) => d.status !== "sent");
-  return [
-    sent.length ? `<span class="sent">${icon("check")}Sent to ${listJoin(sent)}</span>` : "",
-    ...failed.map((d) => `<span class="failed" title="${escapeHtml(d.error || "Delivery failed")}">${icon("x")}Couldn't reach ${escapeHtml(d.channel)}</span>`),
-  ].join("");
+  // Deliveries arrive oldest first, so grouping by channel keeps each channel's history in order.
+  const byChannel = new Map();
+  for (const d of deliveries || []) {
+    const history = byChannel.get(d.channel);
+    if (history) history.push(d);
+    else byChannel.set(d.channel, [d]);
+  }
+  const lines = [];
+  const sent = [];
+  const failed = [];
+  for (const [channel, history] of byChannel) {
+    if (history[history.length - 1].status === "sent") sent.push(escapeHtml(channel));
+    else failed.push(history[history.length - 1]);
+  }
+  if (sent.length) lines.push(`<span class="sent">${icon("check")}Sent to ${listJoin(sent)}</span>`);
+  for (const d of failed) {
+    lines.push(`<span class="failed" title="${escapeHtml(d.error || "Delivery failed")}">${icon("x")}Couldn't reach ${escapeHtml(d.channel)}</span>`);
+  }
+  // A channel that tried more than once hides its earlier attempts behind a summary; the
+  // collapsed line already tells the whole story when there was only one try.
+  for (const [channel, history] of byChannel) {
+    if (history.length < 2) continue;
+    const rows = [...history].reverse().map((d) => {
+      // A successful attempt has no error, so the dash only belongs when there is one to show.
+      const detail = d.error ? ` — ${escapeHtml(d.error)}` : "";
+      return `<li><b>${escapeHtml(channel)}</b> ${escapeHtml(d.status)}${detail} <span class="attempt-time">${timeTag(new Date(d.created_at).getTime() / 1000)}</span></li>`;
+    }).join("");
+    lines.push(`<details class="attempts"><summary>${history.length} attempts</summary><ul>${rows}</ul></details>`);
+  }
+  return lines.length ? `<span class="trail">${lines.join("")}</span>` : "";
 }
 
 export function categoryStamp(m) {

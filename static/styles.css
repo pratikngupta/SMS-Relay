@@ -352,9 +352,15 @@ button.letter-from:hover { color: var(--air-blue); text-decoration: underline; }
 .otp .hint { display: inline-flex; align-items: center; gap: 4px; color: var(--air-blue); font-weight: 650; font-size: var(--t-xs); }
 .otp:hover { border-color: var(--air-blue); }
 .letter-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; color: var(--ink-3); font-size: var(--t-xs); }
+/* The trail is one flex item: the latest-per-channel chips and one expander per retried channel. */
+.letter-trail .trail { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
 .sent, .failed { display: inline-flex; align-items: center; gap: 4px; }
 .sent .i { color: var(--good-ink); }
 .failed { color: var(--air-red); }
+details.attempts { margin-top: 6px; }
+details.attempts summary { color: var(--ink-3); font-size: var(--t-xs); font-weight: 600; }
+details.attempts ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: var(--t-xs); color: var(--ink-2); }
+.attempt-time { color: var(--ink-3); }
 .letter-actions { position: absolute; top: 14px; right: 0; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: var(--sheet); opacity: 0; transition: opacity .12s; }
 .letter:hover .letter-actions, .letter:focus-within .letter-actions { opacity: 1; }
 .load-more { display: flex; justify-content: center; padding: 18px; }

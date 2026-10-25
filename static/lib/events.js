@@ -62,7 +62,8 @@ export function connectEvents() {
     const d = JSON.parse(event.data);
     const m = state.messages.find((x) => x.id === d.message_id);
     if (m) {
-      m.deliveries = [...(m.deliveries || []), { channel: d.channel, status: d.status, error: d.error, created_at: "" }];
+      // The attempt needs a real timestamp: without one the trail's history renders without a time.
+      m.deliveries = [...(m.deliveries || []), { channel: d.channel, status: d.status, error: d.error, created_at: d.created_at || new Date().toISOString() }];
       renderThread();
     }
     if (d.status === "failed") { loadStats(); toast(d.error || "Delivery failed", { title: `Couldn't reach ${d.channel}`, tone: "error" }); }
