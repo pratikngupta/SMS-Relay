@@ -8,8 +8,9 @@ import { loadDevices, loadStripHistory, renderPhoneStrip } from "./lib/devices.j
 import { loadCategories } from "./lib/categories.js?v=12";
 import { loadAlerts } from "./lib/alerts.js?v=12";
 import { connectEvents } from "./lib/events.js?v=12";
-import { loadConversations, loadMessages } from "./views/inbox.js?v=12";
-import { loadCodes, tickCodeHero } from "./views/code-hero.js?v=12";
+import { shortcutSheet } from "./lib/modal.js?v=12";
+import { handleInboxKey, loadConversations, loadMessages, onSearch } from "./views/inbox.js?v=12";
+import { copyLatestCode, loadCodes, tickCodeHero } from "./views/code-hero.js?v=12";
 import { loadHistory, renderPhone } from "./views/phone.js?v=12";
 import { drawWires, loadForwarding } from "./views/routing.js?v=12";
 import "./views/watch.js?v=12"; // registers the alert/sorting modal and list listeners
@@ -115,6 +116,38 @@ export async function boot() {
 state.selectedDevice = storage("smsRelayPhone"); // remembered per browser; falls back to the latest phone
 applyTheme(document.documentElement.dataset.theme || "");
 renderNotifyState();
+
+// ------------------------------------------------------------------ keyboard shortcuts
+
+const SHORTCUTS = [
+  { key: "/", what: "Search messages" },
+  { key: "Esc", what: "Clear the search" },
+  { key: "j", what: "Next conversation" },
+  { key: "k", what: "Previous conversation" },
+  { key: "c", what: "Copy the newest code" },
+  { key: "?", what: "This list" },
+];
+
+// One keydown listener does it all: the harness (and habit) only cares about the press, and
+// a dialog or a focused field means the keystroke belongs to them, not to the shortcuts.
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (document.getElementById("modal").open) return;
+  const field = event.target;
+  const isField = field instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(field.tagName);
+  if (event.key === "Escape") {
+    if (isField && field.type === "search") { field.value = ""; state.q = ""; onSearch(); }
+    return;
+  }
+  if (isField) return;
+  if (event.key === "?") { shortcutSheet(SHORTCUTS); return; }
+  // Shortcuts are Inbox-only: a hidden section's input can't be meaningfully focused, so
+  // "/" must not switch views.
+  if (state.view !== "inbox") return;
+  if (event.key === "/") { event.preventDefault(); document.getElementById("searchInput").focus(); return; }
+  if (event.key === "c") { copyLatestCode(); return; }
+  if (event.key === "j" || event.key === "k") handleInboxKey(event);
+});
 
 setInterval(() => { refreshRelativeTimes(); tickCodeHero(); }, 15000);
 

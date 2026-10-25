@@ -1,5 +1,5 @@
 import { escapeHtml } from "./format.js?v=12";
-import { $ } from "./dom.js?v=12";
+import { $, icon } from "./dom.js?v=12";
 
 export function confirmDialog(title, text, confirmLabel = "Delete") {
   return new Promise((resolve) => {
@@ -13,6 +13,19 @@ export function confirmDialog(title, text, confirmLabel = "Delete") {
     modal.addEventListener("close", () => resolve(modal.returnValue === "ok"), { once: true });
     modal.showModal();
   });
+}
+
+// A read-only key reference, opened by "?" itself. Esc closes it through the listener below.
+export function shortcutSheet(rows) {
+  const modal = $("#modal");
+  modal.innerHTML = `
+    <form method="dialog">
+      <div class="modal-head"><h2>Keyboard shortcuts</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
+      <div class="modal-body">
+        <dl class="shortcut-list">${rows.map((row) => `<dt><kbd>${escapeHtml(row.key)}</kbd></dt><dd>${escapeHtml(row.what)}</dd>`).join("")}</dl>
+      </div>
+    </form>`;
+  modal.showModal();
 }
 
 // Chrome routes Esc through the form rather than the dialog, and every modal's submit handler

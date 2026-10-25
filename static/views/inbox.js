@@ -305,3 +305,17 @@ $("#categoryChips").addEventListener("click", (event) => {
   for (const b of $$("#categoryChips button")) b.classList.toggle("active", b === button);
   loadMessages();
 });
+
+// ------------------------------------------------------------------ keyboard shortcuts
+
+// j/k move through the conversation list. Reusing the click keeps a keyboard walk identical
+// to a mouse click: opening a thread, marking it read and loading messages all happen the same way.
+export function handleInboxKey(event) {
+  const items = $$(".conv");
+  if (!items.length) return false;
+  const current = items.findIndex((c) => c.classList.contains("active"));
+  const step = event.key === "j" ? 1 : -1;
+  const next = Math.min(items.length - 1, Math.max(0, (current < 0 ? 0 : current) + step));
+  items[next].click();
+  return true;
+}

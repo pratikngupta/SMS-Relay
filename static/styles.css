@@ -600,6 +600,9 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
 .check-list input, .radio-row input { accent-color: var(--air-blue); }
 .radio-row { display: flex; gap: 18px; flex-wrap: wrap; }
 .radio-row label { display: flex; align-items: center; gap: 7px; }
+kbd { font: 600 var(--t-sm)/1 var(--code); border: 1px solid var(--rule); border-radius: 4px; padding: 2px 6px; background: var(--sheet-2); }
+.shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; align-items: center; margin: 0; }
+.shortcut-list dd { margin: 0; }
 .muted { color: var(--ink-2); }
 .faint { color: var(--ink-3); }
 

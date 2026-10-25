@@ -149,6 +149,9 @@ async function runCase(devtools, testCase, index) {
       text: key.text ?? key.key,
     });
   }
+  // A key handler may be async (clipboard write before its toast), so let the press land
+  // before asserting on its effect.
+  if (testCase.keys?.length) await sleep(testCase.keySettle ?? 400);
 
   const result = await devtools.send("Runtime.evaluate", { expression: testCase.check, returnByValue: true });
   if (result.exceptionDetails) {

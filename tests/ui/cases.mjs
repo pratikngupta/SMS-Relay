@@ -9,6 +9,8 @@
 //   setup  JS run before the check — clicks, typing, anything that mutates the page
 //   settle ms to let a setup's async work land before the check (default 600)
 //   keys   keydowns dispatched after setup, as { key, code }
+//   keySettle  ms to wait after the keys before the check, for async key handlers (toasts);
+//              defaults to 400 when a case dispatches keys
 //   check  JS expression that must evaluate to exactly true
 //   devices  the DEVICES value this fixture needs; the case is skipped otherwise
 //
@@ -130,6 +132,38 @@ export const cases = [
     check: '!!document.querySelector("#codeHero .code-digits")' },
   { name: "codes-panel-dark-contrast", view: "inbox", dark: true,
     check: '!!document.querySelector("#codeHero .code-card")' },
+  // Inbox keyboard shortcuts. These sit above the codes-dismiss cases on purpose: dismissals
+  // persist in this browser's localStorage for the whole run, so `c` would have nothing to copy
+  // if it ran after them — and the toast assertion names the code, not just "a toast appeared".
+  { name: "slash-focuses-search", view: "inbox",
+    keys: [{ key: "/", code: "Slash" }],
+    check: "document.activeElement.id === 'searchInput'" },
+  // CDP rejects a keyDown whose `text` is longer than one character, so the Escape press must
+  // declare an empty text instead of defaulting to the key name. The setup focuses the field
+  // because Esc clears the search only when the keystroke belongs to it.
+  { name: "esc-clears-search", view: "inbox",
+    setup: "document.getElementById('searchInput').focus(); document.getElementById('searchInput').value = 'otp'",
+    keys: [{ key: "Escape", code: "Escape", text: "" }],
+    check: "document.getElementById('searchInput').value === ''" },
+  { name: "j-k-walk-conversations", view: "inbox",
+    keys: [{ key: "j", code: "KeyJ" }, { key: "j", code: "KeyJ" }],
+    check: "[...document.querySelectorAll('.conv')].findIndex(c => c.classList.contains('active')) === 2" },
+  { name: "c-copies-newest-code", view: "inbox",
+    keys: [{ key: "c", code: "KeyC" }],
+    check: "!!document.querySelector('#toasts .toast') && /Code copied: \\d+/i.test(document.querySelector('#toasts .toast').textContent)" },
+  { name: "question-opens-shortcut-sheet", view: "inbox",
+    keys: [{ key: "?", code: "ShiftKeySlash" }],
+    check: "document.getElementById('modal').open && !!document.querySelector('#modal kbd') && document.querySelectorAll('#modal kbd').length === 6" },
+  // Guard cases: a shortcut typed into a focused field, or while a dialog is open, must do
+  // nothing — the field keeps focus, the conversation selection stays on "All messages".
+  { name: "shortcut-inert-in-a-field", view: "settings",
+    setup: "document.getElementById('webhookUrl').focus()",
+    keys: [{ key: "j", code: "KeyJ" }],
+    check: "document.activeElement.id === 'webhookUrl'" },
+  { name: "shortcut-inert-in-a-dialog", view: "rules",
+    setup: "document.getElementById('addRule').click()",
+    keys: [{ key: "j", code: "KeyJ" }],
+    check: "document.getElementById('modal').open && document.querySelector('.conv.all').classList.contains('active')" },
   // Everything below dismisses codes, and dismissals are remembered in this browser, so these
   // cases have to come after the ones that expect to see codes.
   { name: "codes-panel-expired", view: "inbox",
