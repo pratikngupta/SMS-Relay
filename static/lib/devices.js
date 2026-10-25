@@ -1,5 +1,5 @@
 import { sparkline } from "../charts.js?v=12";
-import { escapeHtml, timeTag } from "./format.js?v=12";
+import { escapeHtml } from "./format.js?v=12";
 import { $, $$, icon } from "./dom.js?v=12";
 import { debounce } from "./util.js?v=12";
 import { api, toastError, webhookUrl } from "./http.js?v=12";
@@ -62,18 +62,17 @@ export function renderPhoneStrip() {
   const network = d.network_connection_mode === "Wi-Fi" ? "wifi" : "signal";
   const watchTripped = state.watchRules.filter((rule) => rule.enabled
     && (rule.readings || []).some((r) => r.tripped && r.device_name === d.device_name));
+  // Everything the strip says lives on one line; the last-seen time and the forwarding fact are
+  // dropped because the status pill already carries both labels.
   strip.innerHTML = `
-    <div>
-      <div class="strip-name"><h2>${escapeHtml(d.device_name)}</h2>${statusPill(d)}${phoneSwitcher("stripPhoneSelect")}</div>
-      <div class="strip-facts">
-        <span class="strip-fact">${batteryGlyph(d.battery_level)}<strong>${d.battery_level}%</strong>${d.is_charging ? "charging" : "on battery"}</span>
-        <span class="strip-fact${d.signal_status === "Connected" ? "" : " warn"}">${icon(network)}<strong>${escapeHtml(d.network_connection_mode)}</strong>${d.signal_status === "Connected" ? "" : "no signal"}</span>
-        <span class="strip-fact${d.service_enabled ? "" : " warn"}"><strong>${d.service_enabled ? "Forwarding on" : "Forwarding paused"}</strong></span>
-        <span class="strip-fact${d.status === "offline" ? " warn" : ""}">Checked in <strong>${timeTag(d.last_seen)}</strong></span>
-        ${watchTripped.length ? `<span class="strip-fact warn">${icon("alert")}<strong>${watchTripped.length} watch ${watchTripped.length === 1 ? "alert" : "alerts"} tripped</strong></span>` : ""}
-      </div>
-    </div>
-    <div class="strip-spark"><div class="chart" id="stripSpark"></div><span>Battery over the last 24 hours</span></div>`;
+    <div class="strip-line">
+      <div class="strip-name"><h2>${escapeHtml(d.device_name)}</h2>${phoneSwitcher("stripPhoneSelect")}</div>
+      ${statusPill(d)}
+      <span class="strip-battery">${batteryGlyph(d.battery_level)}<strong>${d.battery_level}%</strong>${d.is_charging ? "charging" : "on battery"}</span>
+      <span class="strip-signal${d.signal_status === "Connected" ? "" : " warn"}">${icon(network)}<strong>${escapeHtml(d.network_connection_mode)}</strong>${d.signal_status === "Connected" ? "" : "no signal"}</span>
+      ${watchTripped.length ? `<span class="strip-watch warn">${icon("alert")}<strong>${watchTripped.length} watch ${watchTripped.length === 1 ? "alert" : "alerts"} tripped</strong></span>` : ""}
+      <div class="strip-spark"><div class="chart" id="stripSpark"></div><span>Battery over the last 24 hours</span></div>
+    </div>`;
   sparkline($("#stripSpark"), state.stripHistory.map((r) => ({ t: r.ts * 1000, v: r.battery_level })), { label: "Battery over the last 24 hours" });
 }
 

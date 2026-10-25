@@ -23,6 +23,16 @@ export const cases = [
   // proved by the filter listing both of them.
   { name: "seed-phone-strip", view: "inbox", devices: 2,
     check: '!!document.querySelector("#phoneStrip .strip-name h2") && document.querySelectorAll("#deviceFilter option").length === 3' },
+  // The strip is one line: name + switcher, status, battery, signal, spark. A second row of
+  // facts is the layout this replaces, so its absence is part of the assertion.
+  { name: "strip-is-one-line", view: "inbox",
+    check: '!!document.querySelector("#phoneStrip .strip-line") && !document.querySelector("#phoneStrip .strip-facts")' },
+  { name: "strip-shows-battery-and-status", view: "inbox",
+    check: '!!document.querySelector("#phoneStrip .strip-battery") && !!document.querySelector("#phoneStrip .status")' },
+  // A single phone gets no filter and no switcher, so the strip cannot be tested at 1 device
+  // by the two-phone cases above.
+  { name: "single-phone-no-filter", view: "inbox", devices: 1,
+    check: 'document.getElementById("deviceFilter").hidden && !document.querySelector("#phoneStrip .phone-switch")' },
   { name: "seed-no-phones", view: "inbox", devices: 0,
     check: '!!document.querySelector("#phoneStrip .strip-empty") && document.querySelectorAll("#deviceFilter option").length === 1' },
   { name: "seed-delivery-trail", view: "inbox", check: '!!document.querySelector(".letter-trail .sent") && !!document.querySelector(".letter-trail .failed")' },
