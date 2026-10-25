@@ -20,7 +20,7 @@ post() {
     -H "Content-Type: application/json; charset=utf-8" \
     -H "Authorization: Bearer $TOKEN" \
     -H "X-SMS-Relay: 1" \
-    -d "$2")
+    -d "$2") || { echo "seed: POST $1 could not reach $BASE" >&2; return 1; }
   code=${response##*$'\n'}
   body=${response%$'\n'*}
   if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
@@ -71,6 +71,10 @@ sms() {
   printf '%s' "$id"
 }
 
+# Sorting rules are applied at ingest time (app/routing.py:categorize), so the rule has to
+# exist before the messages arrive — a rule created afterwards never re-stamps old rows.
+post /dashboard/api/category-rules '{"name": "Delivery notices", "enabled": true, "position": 0, "match_sender": "", "match_body": "shipped", "category": "low"}' >/dev/null
+
 if [ "$DEVICES" -ge 1 ]; then
   heartbeat "Samsung Galaxy S22" 78 false "Unplugged" 29.4 "192.168.1.145" 48.2 34.5 142 140 2 38
 fi
@@ -100,9 +104,8 @@ sqlite3 sms_archive.db "INSERT INTO deliveries (message_id, channel, status, err
   ($first_id, 'ntfy', 'failed', 'Connection refused', '$NOW_TEXT'),
   ($first_id, 'email', 'sent', NULL, '$NOW_TEXT');"
 
-# The Rules page is empty on a fresh install, so seed one of each rule type.
+# The Rules page is empty on a fresh install, so seed a watch rule too.
 # "battery" is the metric key in app/watch.py:WATCH_METRICS, not the heartbeat field name.
 post /dashboard/api/watch-rules '{"name": "Low battery", "device": null, "metric": "battery", "operator": "below", "threshold": 20, "require_not_charging": false, "channels": [], "repeat_minutes": 0, "notify_recovery": true, "enabled": true}' >/dev/null
-post /dashboard/api/category-rules '{"name": "Delivery notices", "enabled": true, "position": 0, "match_sender": "", "match_body": "shipped", "category": "low"}' >/dev/null
 
 echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule"

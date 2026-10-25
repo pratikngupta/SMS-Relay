@@ -61,8 +61,9 @@ automated verification. Verify changes like this:
    protocol and asserts on the DOM. Cases live in `tests/ui/cases.mjs`; a case passes only if
    its `check` expression is `true` **and** the page logged no console errors. Narrow the run
    with `ONLY=inbox-loads,rules-loads`; `DEVICES` (0/1/2) sets how many phones the seed
-   registers, and `PORT`/`CDP_PORT`/`CHROME`/`PYTHON` override 8765/9223, the Chrome binary and
-   `.venv/bin/python`.
+   registers — a case that needs a specific count declares `devices: N` and is skipped
+   otherwise — and `PORT`/`CDP_PORT`/`CHROME`/`PYTHON` override 8765/9223, the Chrome binary
+   and `.venv/bin/python`.
 6. For UI changes, drive headless Chrome (`/Applications/Google Chrome.app/...` with
    `--headless=new`, DevTools protocol via Node's built-in `WebSocket`) to screenshot desktop
    (1440×1000) and mobile (390×844) in light and dark, and check the console for errors. Hash
@@ -71,7 +72,7 @@ automated verification. Verify changes like this:
    (`Date.now = () => CLOCK`) and `UPDATE` the seeded `heartbeats.ts` / `messages.received_ts` /
    `logs.created_ts` to the same value — sparklines, countdown rings and relative times otherwise
    drift. Use a fresh `--user-data-dir` per run, or the service worker serves stale assets.
-6. Unit-level checks: import `main`, point `main.settings.db_path` at a temp file, call
+7. Unit-level checks: import `main`, point `main.settings.db_path` at a temp file, call
    `db.init_db(settings)`, then call functions directly (e.g. `check_offline_devices`).
 
 ## Code style

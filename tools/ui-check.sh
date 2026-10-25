@@ -36,6 +36,13 @@ trap cleanup EXIT
 if [ ! -x "$PYTHON" ]; then echo "ui-check: python not found at $PYTHON (set PYTHON)" >&2; exit 1; fi
 if [ ! -x "$CHROME" ]; then echo "ui-check: Chrome not found at $CHROME (set CHROME)" >&2; exit 1; fi
 
+# A server already on the port — the real relay, or a relay left behind by a crashed run —
+# would answer the health check and the seed would write into it. Fail before that happens.
+if curl -sf "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
+  echo "ui-check: something is already answering /api/health on port $PORT; pick another PORT" >&2
+  exit 1
+fi
+
 cp -R "$REPO"/main.py "$REPO"/app "$REPO"/static "$T"/
 
 cd "$T"
@@ -69,8 +76,14 @@ fi
 DEVICES="$DEVICES" "$REPO/tools/seed.sh" "http://127.0.0.1:$PORT" tokA
 
 # A fresh --user-data-dir per run: a reused profile serves stale assets from the service worker.
-"$CHROME" --headless=new --remote-debugging-port="$CDP_PORT" --user-data-dir="$T/chrome" \
-  --no-sandbox --disable-gpu about:blank >"$T/chrome.log" 2>&1 &
+# Wrapped like the server so teardown does not print a shell job-termination notice.
+UI_CHROME="$CHROME" UI_CDP_PORT="$CDP_PORT" UI_CHROME_LOG="$T/chrome.log" UI_USER_DATA="$T/chrome" bash -c '
+  trap "kill -TERM \$child 2>/dev/null; sleep 2; kill -9 \$child 2>/dev/null; exit 0" TERM
+  "$UI_CHROME" --headless=new --remote-debugging-port="$UI_CDP_PORT" --user-data-dir="$UI_USER_DATA" \
+    --no-sandbox --disable-gpu about:blank >"$UI_CHROME_LOG" 2>&1 &
+  child=$!
+  wait $child
+' &
 CHROME_PID=$!
 
 ready=""
@@ -84,7 +97,7 @@ if [ -z "$ready" ]; then
   exit 1
 fi
 
-args=(--base "http://127.0.0.1:$PORT" --cdp "http://127.0.0.1:$CDP_PORT")
+args=(--base "http://127.0.0.1:$PORT" --cdp "http://127.0.0.1:$CDP_PORT" --devices "$DEVICES")
 if [ -n "${ONLY:-}" ]; then args+=(--only "$ONLY"); fi
 
 node "$REPO/tools/ui-check.mjs" "${args[@]}" || status=$?

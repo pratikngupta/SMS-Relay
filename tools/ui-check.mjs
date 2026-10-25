@@ -2,7 +2,7 @@
 // Headless DOM assertions for the dashboard, driven over the DevTools protocol.
 // tools/ui-check.sh owns the server and Chrome lifecycle; this file only talks to Chrome.
 //
-//   node tools/ui-check.mjs --base http://127.0.0.1:8765 --cdp http://127.0.0.1:9223 --only inbox-loads
+//   node tools/ui-check.mjs --base http://127.0.0.1:8765 --cdp http://127.0.0.1:9223 --only inbox-loads --devices 2
 //
 // Cases live in tests/ui/cases.mjs. A case passes when its `check` expression evaluates to
 // exactly true and the page logged no console errors while it ran.
@@ -23,6 +23,7 @@ const opt = (name, fallback = null) => {
 const base = (opt("base") || "http://127.0.0.1:8765").replace(/\/$/, "");
 const cdp = (opt("cdp") || "http://127.0.0.1:9223").replace(/\/$/, "");
 const only = (opt("only") || "").split(",").map((name) => name.trim()).filter(Boolean);
+const devices = Number(opt("devices") ?? 2);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -119,7 +120,11 @@ async function runCase(devtools, testCase, index) {
   } catch (error) {
     // Chrome occasionally stalls a navigation that has to tear down the previous page's live
     // SSE stream; one retry keeps a transient stall from reading as a broken dashboard.
-    await devtools.send("Page.navigate", { url });
+    try {
+      await devtools.send("Page.navigate", { url });
+    } catch (retryError) {
+      throw new Error(`navigation failed twice: ${error.message}; retry: ${retryError.message}`);
+    }
   }
   await sleep(testCase.wait ?? DEFAULT_WAIT);
 
@@ -157,7 +162,15 @@ async function main() {
   await devtools.send("Runtime.enable");
   await devtools.send("Log.enable");
 
-  const selected = only.length ? cases.filter((testCase) => only.includes(testCase.name)) : cases;
+  const selected = [];
+  for (const testCase of cases) {
+    if (only.length && !only.includes(testCase.name)) continue;
+    if (testCase.devices !== undefined && testCase.devices !== devices) {
+      console.log(`SKIP  ${testCase.name}  (needs DEVICES=${testCase.devices}, fixture has ${devices})`);
+      continue;
+    }
+    selected.push(testCase);
+  }
   if (!selected.length) {
     console.error(`ui-check: no case matches --only ${only.join(", ")} (known: ${cases.map((c) => c.name).join(", ")})`);
     return 1;
