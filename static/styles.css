@@ -521,6 +521,8 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
    start, so 75 would clip the dot's right edge.) */
 .timeline { position: relative; }
 .timeline::before { content: ""; position: absolute; left: 72px; top: 10px; bottom: 10px; width: 1px; background: var(--rule); }
+// Nothing logged means no dots, so the rail has nothing to run through.
+.timeline:not(:has(.log))::before { display: none; }
 .day { margin-top: 22px; }
 .day h2 { position: sticky; top: 60px; z-index: 2; padding: 8px 0; background: var(--paper); font-size: var(--t-lg); }
 .log { display: grid; grid-template-columns: 56px 14px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
@@ -632,7 +634,6 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .copied-stamp { right: 16px; top: 64px; }
   .inbox { grid-template-columns: minmax(0, 1fr); height: auto; border-radius: var(--radius); }
   .conv-pane { border-right: 0; }
-  .inbox.thread-open .conv-pane { border-right: 0; }
   .inbox.thread-open .conv-list { display: none; }
   .inbox:not(.thread-open) .thread-pane { display: none; }
   .thread-back { display: inline-grid; }
