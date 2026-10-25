@@ -589,7 +589,8 @@ Delete `<span>${escapeHtml(dayFmt.format(date))}</span>` from `.when`.
 
 - [ ] **Step 5: Add the CSS**
 
-`.day-divider { margin: 18px 0 6px; color: var(--ink-2); font: 650 var(--t-sm)/1 var(--display); }`, `.day-divider:first-child { margin-top: 0; }`. Change `.letter` padding from `20px 0` to `14px 0` and `.letter-trail` margin-top from `10px` to `8px`.
+`.day-divider { margin: 18px 0 6px; color: var(--ink-2); font: 650 var(--t-sm)/1 var(--display); }`, `.day-divider:first-child { margin-top: 0; }`. Change `.letter` padding from `20px 0` to `14px 18px` (the horizontal inset is what keeps message
+text off the pane's right border) and `.letter-trail` margin-top from `10px` to `8px`.
 
 - [ ] **Step 6: Run the cases and confirm they pass**
 
