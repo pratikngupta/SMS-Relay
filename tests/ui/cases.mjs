@@ -49,9 +49,9 @@ export const cases = [
     check: '!!document.querySelector("#phoneStrip .strip-name h2") && document.querySelectorAll("#deviceFilter option").length === 3' },
   // The strip is one line: name + switcher, status, battery, signal, spark. A second row of
   // facts is the layout this replaces, so its absence is part of the assertion.
-  { name: "strip-is-one-line", view: "inbox",
+  { name: "strip-is-one-line", view: "inbox", devices: 2,
     check: '!!document.querySelector("#phoneStrip .strip-line") && !document.querySelector("#phoneStrip .strip-facts")' },
-  { name: "strip-shows-battery-and-status", view: "inbox",
+  { name: "strip-shows-battery-and-status", view: "inbox", devices: 2,
     check: '!!document.querySelector("#phoneStrip .strip-battery") && !!document.querySelector("#phoneStrip .status")' },
   // A single phone gets no filter and no switcher, so the strip cannot be tested at 1 device
   // by the two-phone cases above.
