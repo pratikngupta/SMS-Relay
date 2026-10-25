@@ -67,12 +67,17 @@ export function connectEvents() {
     }
     if (d.status === "failed") { loadStats(); toast(d.error || "Delivery failed", { title: `Couldn't reach ${d.channel}`, tone: "error" }); }
   });
+  // The flow's source nodes are keyed by position in state.devices, so a phone that joins or
+  // leaves has to redraw the diagram: otherwise it never gets a node, its wires are dropped, and
+  // the rule cards keep a device list that no longer matches.
+  const redrawFlow = () => { if (state.view === "rules" && state.channels.length) renderRoutingFlow(); };
   source.addEventListener("device", (event) => {
     const d = JSON.parse(event.data);
     const index = state.devices.findIndex((x) => x.device_name === d.device_name);
     if (index >= 0) state.devices[index] = d; else { state.devices.unshift(d); renderDeviceOptions(); }
     renderPhoneStrip();
     if (state.view === "phone") renderPhone();
+    redrawFlow();
     loadStatsSoon();
     if (currentDevice()?.device_name === d.device_name) { loadStripHistorySoon(); loadHistorySoon(); }
   });
@@ -82,6 +87,7 @@ export function connectEvents() {
     renderDeviceOptions();
     renderPhoneStrip();
     if (state.view === "phone") renderPhone();
+    redrawFlow();
   });
   source.addEventListener("messages_changed", () => { refreshCounts(); });
   source.addEventListener("watch_alert", (event) => {

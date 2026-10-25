@@ -42,6 +42,10 @@ export function describeRule(r) {
   return `${when}, ${then}.`;
 }
 
+// The last "Try a message" route: a flow redraw throws away the wires, so a live highlight is
+// re-applied to the new ones instead of silently disappearing.
+let lastPreview = null;
+
 export function renderRoutingFlow() {
   const phones = state.devices.length ? state.devices : [{ device_name: "Your phone", status: "offline", placeholder: true }];
   $("#flowSource").innerHTML = `<h2>Phone</h2>${phones.map((d, i) => `
@@ -87,7 +91,10 @@ export function renderRoutingFlow() {
       </div>`;
   }).join("") + (hasDrop ? `<div class="node sink-node" data-node="sink">${icon("archive")}Inbox only, not sent anywhere</div>` : "");
 
-  requestAnimationFrame(drawWires);
+  requestAnimationFrame(() => {
+    drawWires();
+    if (lastPreview) highlightRoute(lastPreview);
+  });
 }
 
 export function anchor(node, side, box) {
@@ -365,6 +372,7 @@ $("#previewForm").addEventListener("submit", async (event) => {
     const meta = CATEGORY_META[result.category] || CATEGORY_META.other;
     out.innerHTML = `<span class="try-line">${icon("route")}${route}${code}</span>` +
       `<span class="try-line">${icon(meta.icon)}Sorted as <b>${escapeHtml(result.category_label)}</b>, decided by ${by}.</span>`;
+    lastPreview = result;
     highlightRoute(result);
   } catch (error) { out.textContent = error.message; }
 });
