@@ -75,11 +75,14 @@ sms() {
 # exist before the messages arrive — a rule created afterwards never re-stamps old rows.
 post /dashboard/api/category-rules '{"name": "Delivery notices", "enabled": true, "position": 0, "match_sender": "", "match_body": "shipped", "category": "low"}' >/dev/null
 
-if [ "$DEVICES" -ge 1 ]; then
-  heartbeat "Samsung Galaxy S22" 78 false "Unplugged" 29.4 "192.168.1.145" 48.2 34.5 142 140 2 38
-fi
+# /dashboard/api/devices lists phones most recently seen first, and the flow diagram keys its
+# source nodes by that order. The Pixel checks in before the Samsung so the Samsung is src-0 —
+# the wire cases in tests/ui/cases.mjs name it by that index.
 if [ "$DEVICES" -ge 2 ]; then
   heartbeat "Google Pixel 7" 41 true "AC Wall Charger" 33.8 "192.168.1.57" 12.4 21.0 88 86 2 45
+fi
+if [ "$DEVICES" -ge 1 ]; then
+  heartbeat "Samsung Galaxy S22" 78 false "Unplugged" 29.4 "192.168.1.145" 48.2 34.5 142 140 2 38
 fi
 
 first_id=$(sms "HDFC Bank" "Your OTP is 482913. It expires in 10 minutes." $((NOW_MS - 120000)))
@@ -108,4 +111,13 @@ sqlite3 sms_archive.db "INSERT INTO deliveries (message_id, channel, status, err
 # "battery" is the metric key in app/watch.py:WATCH_METRICS, not the heartbeat field name.
 post /dashboard/api/watch-rules '{"name": "Low battery", "device": null, "metric": "battery", "operator": "below", "threshold": 20, "require_not_charging": false, "channels": [], "repeat_minutes": 0, "notify_recovery": true, "enabled": true}' >/dev/null
 
-echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule"
+# Three forwarding rules so the routing diagram has wires to draw: one pinned to the first
+# seeded phone, one with no phone filter, and one pinned to a phone that never checks in — the
+# case where the rule can never fire. A forward rule needs at least one channel, so each points
+# at the built-in Email channel, which is never set up in a throwaway copy and therefore sends
+# nothing.
+post /dashboard/api/rules '{"name": "Bank codes", "enabled": true, "match_sender": "HDFC", "match_body": "", "match_device": "Samsung Galaxy S22", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 0}' >/dev/null
+post /dashboard/api/rules '{"name": "Everything else", "enabled": true, "match_sender": "", "match_body": "", "match_device": "", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 1}' >/dev/null
+post /dashboard/api/rules '{"name": "Old phone rule", "enabled": true, "match_sender": "", "match_body": "", "match_device": "Ghost Phone", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 2}' >/dev/null
+
+echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule, 3 rules"

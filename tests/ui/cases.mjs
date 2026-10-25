@@ -19,6 +19,30 @@ export const cases = [
   { name: "rules-loads", view: "rules", check: '!!document.querySelector("#ruleList li")' },
   { name: "seed-watch-meta", view: "rules", check: '!!document.querySelector(".watch-meta")' },
   { name: "seed-sort-rule", view: "rules", check: '!!document.querySelector(".sort-rule")' },
+  // Routing wires, keyed by the order /dashboard/api/devices lists phones (most recently seen
+  // first) — seed.sh makes the Samsung the newest, so it is src-0 and the Pixel src-1. Rule 1
+  // is pinned to the Samsung, rule 2 to no phone, rule 3 to a phone that never checked in.
+  { name: "wires-from-matching-phone-only", view: "rules", devices: 2,
+    check: "!!document.querySelector('#flowWires path[data-from=\"src-0\"][data-to=\"rule-1\"]') && !document.querySelector('#flowWires path[data-from=\"src-1\"][data-to=\"rule-1\"]')" },
+  { name: "wires-from-every-phone", view: "rules", devices: 2,
+    check: "[...document.querySelectorAll('#flowWires path[data-to=\"rule-2\"]')].map(p => p.dataset.from).sort().join() === 'src-0,src-1'" },
+  // A rule pinned to a phone that is not registered can never fire, so it draws no wires and
+  // the card has to say why.
+  { name: "rule-with-dead-phone-wires-nothing", view: "rules", devices: 2,
+    check: "document.querySelectorAll('#flowWires path[data-to=\"rule-3\"]').length === 0 && document.querySelector('[data-node=\"rule-3\"] .rule-desc').textContent.includes('no connected phone named Ghost Phone')" },
+  { name: "fallback-wires-from-all", view: "rules", devices: 2,
+    check: "document.querySelectorAll('#flowWires path[data-to=\"fallback\"]').length === 2" },
+  // The preview highlight uses the same wire keys: only the phone the SMS came from lights up.
+  { name: "preview-lights-the-matching-phone", view: "rules", devices: 2,
+    setup: "const form = document.querySelector('#previewForm'); form.elements.sender.value = 'HDFC Bank'; form.elements.message.value = 'Your OTP is 12345'; form.elements.device_name.value = 'Samsung Galaxy S22'; form.requestSubmit()",
+    check: "[...document.querySelectorAll('#flowWires path.lit')].map(p => `${p.dataset.from}>${p.dataset.to}`).join() === 'src-0>rule-1,rule-1>ch-email'" },
+  // With no phone registered at all the flow still emits the "Your phone" placeholder source,
+  // keyed src-0, and the fallback wire still hangs off it.
+  { name: "placeholder-still-wired", view: "rules", devices: 0,
+    check: "document.querySelectorAll('#flowSource .source-node').length === 1 && document.querySelectorAll('#flowWires path[data-from=\"src-0\"]').length > 0" },
+  // One phone means one source: nothing may be wired from a second, imaginary phone.
+  { name: "single-phone-wires-from-one-source", view: "rules", devices: 1,
+    check: "[...document.querySelectorAll('#flowWires path')].filter(p => /^(rule-\\d+|fallback)$/.test(p.dataset.to)).every(p => p.dataset.from === 'src-0') && document.querySelectorAll('#flowWires path[data-from=\"src-1\"]').length === 0" },
   // The strip names one phone at a time (with a switcher), so the fixture's two phones are
   // proved by the filter listing both of them.
   { name: "seed-phone-strip", view: "inbox", devices: 2,

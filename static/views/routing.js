@@ -26,7 +26,14 @@ export function describeRule(r) {
   const conds = [];
   if (r.match_sender) conds.push(`the sender contains <b>${escapeHtml(r.match_sender)}</b>`);
   if (r.match_body) conds.push(`the text contains <b>${escapeHtml(r.match_body)}</b>`);
-  if (r.match_device && multiPhone()) conds.push(`it came from <b>${escapeHtml(r.match_device)}</b>`);
+  if (r.match_device) {
+    // A rule pinned to a phone that never checked in can never fire — the card has to say so,
+    // because drawWires deliberately connects it to nothing.
+    const connected = state.devices.some((d) => d.device_name === r.match_device);
+    conds.push(connected
+      ? `it came from <b>${escapeHtml(r.match_device)}</b>`
+      : `no connected phone named <b>${escapeHtml(r.match_device)}</b> has sent anything`);
+  }
   if (r.otp_only) conds.push("it has a <b>code</b>");
   const when = conds.length ? `When ${listJoin(conds)}` : "Every SMS";
   const then = r.action === "drop"
@@ -37,8 +44,8 @@ export function describeRule(r) {
 
 export function renderRoutingFlow() {
   const phones = state.devices.length ? state.devices : [{ device_name: "Your phone", status: "offline", placeholder: true }];
-  $("#flowSource").innerHTML = `<h2>Phone</h2>${phones.map((d) => `
-    <div class="node source-node" data-node="src">
+  $("#flowSource").innerHTML = `<h2>Phone</h2>${phones.map((d, i) => `
+    <div class="node source-node" data-node="src-${i}">
       <strong>${escapeHtml(d.device_name)}</strong>
       <span>${d.placeholder ? "Not connected yet" : statusLabel(d)}</span>
     </div>`).join("")}`;
@@ -88,6 +95,15 @@ export function anchor(node, side, box) {
   return { x: (side === "right" ? r.right : r.left) - box.left, y: r.top + Math.min(r.height / 2, 26) - box.top };
 }
 
+// Which source nodes a rule can be fed by. A rule pinned to a phone that is not registered
+// returns nothing: it can never match, so wiring it to every phone would claim the opposite.
+export function sourcesFor(rule) {
+  // With no registered phone, renderRoutingFlow still emits one placeholder source, keyed src-0.
+  const keys = state.devices.length ? state.devices.map((_, i) => `src-${i}`) : ["src-0"];
+  if (!rule || !rule.match_device) return keys;
+  return state.devices.map((d, i) => d.device_name === rule.match_device ? `src-${i}` : null).filter(Boolean);
+}
+
 export function drawWires() {
   const flow = $("#flow");
   const svg = $("#flowWires");
@@ -107,11 +123,11 @@ export function drawWires() {
   };
   const channelOn = (id) => state.channels.find((c) => String(c.id) === String(id))?.enabled;
   for (const r of state.rules) {
-    link("src", `rule-${r.id}`, !r.enabled);
+    for (const key of sourcesFor(r)) link(key, `rule-${r.id}`, !r.enabled);
     if (r.action === "drop") link(`rule-${r.id}`, "sink", !r.enabled);
     else for (const id of r.channel_ids) link(`rule-${r.id}`, `ch-${id}`, !r.enabled || !channelOn(id));
   }
-  link("src", "fallback", false);
+  for (const key of sourcesFor(null)) link(key, "fallback", false);
   for (const c of state.channels) {
     if (c.builtin ? c.enabled : c.enabled && c.is_default) link("fallback", `ch-${c.id}`, false);
   }
@@ -126,13 +142,16 @@ export function highlightRoute(result) {
   for (const n of $$(".node.lit", flow)) n.classList.remove("lit");
   const start = result.rule ? `rule-${result.rule.id}` : "fallback";
   const ends = result.rule?.action === "drop" ? ["sink"] : result.channel_ids.map((id) => `ch-${id}`);
-  const lit = new Set([`src>${start}`, ...ends.map((e) => `${start}>${e}`)]);
+  // Only the phones that can actually feed the rule light up, using the same keys the wires
+  // were drawn with.
+  const sources = sourcesFor(result.rule);
+  const lit = new Set([...sources.map((s) => `${s}>${start}`), ...ends.map((e) => `${start}>${e}`)]);
   for (const path of $$("#flowWires path")) {
     const key = `${path.dataset.from}>${path.dataset.to}`;
     path.classList.toggle("lit", lit.has(key));
     path.classList.toggle("dim", !lit.has(key));
   }
-  for (const key of ["src", start, ...ends]) $(`[data-node="${key}"]`, flow)?.classList.add("lit");
+  for (const key of [...sources, start, ...ends]) $(`[data-node="${key}"]`, flow)?.classList.add("lit");
 }
 
 $("#flow").addEventListener("click", async (event) => {
