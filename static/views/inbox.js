@@ -123,11 +123,10 @@ export function messageHtml(m) {
   const showSender = state.selectedSender === null;
   const date = new Date(m.received_ts * 1000);
   return `
-    <article class="letter${m.is_read ? "" : " unread"}" data-id="${m.id}">
+    <article class="letter${m.is_read ? "" : " unread"}" data-id="${m.id}" data-ts="${m.received_ts}">
       <div class="when">
         ${m.is_read ? "" : '<span class="sr-only">Unread message</span>'}
         <b title="${escapeHtml(fullTime(m.received_ts))}">${escapeHtml(clockFmt.format(date))}</b>
-        <span>${escapeHtml(dayFmt.format(date))}</span>
       </div>
       <div>
         <div class="letter-top">
@@ -164,7 +163,16 @@ export function renderThread() {
     thread.innerHTML = `<div class="empty"><strong>Nothing to show</strong>${state.unreadOnly ? "You've read everything." : "No messages match these filters."}</div>`;
     return;
   }
-  thread.innerHTML = state.messages.map(messageHtml).join("") +
+  // One divider per calendar day, printed before that day's first letter: the date belongs to
+  // the group, not to every letter in it.
+  let currentDay = null;
+  const letters = state.messages.map((m) => {
+    const day = dayFmt.format(new Date(m.received_ts * 1000));
+    const divider = day === currentDay ? "" : `<div class="day-divider"><span>${escapeHtml(day)}</span></div>`;
+    currentDay = day;
+    return divider + messageHtml(m);
+  });
+  thread.innerHTML = letters.join("") +
     (state.hasMore ? '<div class="load-more"><button class="btn" id="loadMore" type="button">Show older messages</button></div>' : "");
 }
 

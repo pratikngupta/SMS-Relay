@@ -7,7 +7,9 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export const icon = (name, cls = "i i-sm") => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 export function refreshRelativeTimes() {
-  for (const node of $$("[data-ts]")) {
+  // Only <time> tags hold a relative stamp. Inbox letters carry data-ts too (the thread groups
+  // them by day), so a bare [data-ts] sweep would replace a whole letter with its own age.
+  for (const node of $$("time[data-ts]")) {
     const ts = Number(node.dataset.ts);
     if (ts) node.textContent = relTime(ts);
   }

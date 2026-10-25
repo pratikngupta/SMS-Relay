@@ -97,6 +97,23 @@ export const cases = [
   { name: "attempt-history-opens", view: "inbox", settle: 1500,
     setup: "document.querySelector('.conv[data-sender=\"HDFC Bank\"]').click(); setTimeout(() => document.querySelector('.letter details.attempts summary')?.click(), 400)",
     check: "!!document.querySelector('.letter details.attempts[open]') && document.querySelectorAll('.letter details.attempts li').length === 3" },
+  // Letters are grouped by day: walking the thread top to bottom, every letter sits under a
+  // divider that names its calendar day, and there is exactly one divider per distinct day. The
+  // expected count is derived from the letters' own timestamps — seed.sh ages the fixture relative
+  // to "now", so a hard-coded number of days would drift with the wall clock.
+  { name: "day-dividers", view: "inbox",
+    setup: "document.querySelector('.conv.all').click()",
+    check: "(() => { const letters = [...document.querySelectorAll('#thread > .letter')]; if (!letters.length || letters.some((l) => !/^\\d+$/.test(l.dataset.ts || ''))) return false; const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }); const nodes = [...document.querySelectorAll('#thread > .day-divider, #thread > .letter')]; const days = []; let current = null; for (const node of nodes) { if (node.classList.contains('day-divider')) { current = node.textContent.trim(); days.push(current); } else if (fmt.format(new Date(Number(node.dataset.ts) * 1000)) !== current) return false; } return days.length > 0 && days.length === new Set(days).size; })()" },
+  // The day belongs to the divider, not to every letter: the rail carries only the clock time.
+  { name: "no-per-letter-date", view: "inbox",
+    setup: "document.querySelector('.conv.all').click()",
+    check: "document.querySelector('.letter .when span:not(.sr-only)') === null" },
+  // Letters now carry data-ts for the day grouping, and app.js refreshes every [data-ts] node's
+  // textContent every 15s. If that sweep reaches an article, the letter is replaced by its own
+  // "2 min ago" label. The refresh interval is the only thing that can do it, so this case has to
+  // outlast one tick.
+  { name: "letters-survive-the-time-refresh", view: "inbox", wait: 18000,
+    check: "document.querySelectorAll('.letter .letter-body').length === 4 && [...document.querySelectorAll('.letter')].every((l) => l.querySelector('.letter-actions button'))" },
   { name: "seed-codes", view: "inbox", check: 'document.querySelectorAll(".otp").length === 2' },
   { name: "seed-category-low", view: "inbox",
     check: '[...document.querySelectorAll(".letter")].some((l) => l.textContent.includes("Order #4412") && l.querySelector(".cat-stamp")?.textContent.includes("Not important"))' },

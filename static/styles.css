@@ -330,8 +330,12 @@ textarea.input { resize: vertical; min-height: 72px; line-height: 1.45; }
 .thread-back { display: none; }
 .thread { flex: 1; overflow-y: auto; padding: 4px 22px 24px; }
 
+/* A day owns its letters: the divider is the date, printed once before the day's first letter. */
+.day-divider { margin: 18px 0 6px; color: var(--ink-2); font: 650 var(--t-sm)/1 var(--display); }
+.day-divider:first-child { margin-top: 0; }
+
 /* a message is a letter: its arrival time sits in the left rail, text on the right */
-.letter { position: relative; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 18px; padding: 20px 0; border-bottom: 1px dashed var(--rule); }
+.letter { position: relative; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 18px; padding: 14px 18px; border-bottom: 1px dashed var(--rule); }
 .letter:last-child { border-bottom: 0; }
 .when { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; color: var(--ink-3); font-size: var(--t-xs); }
 .when b { font: 700 var(--t-sm)/1.1 var(--display); color: var(--ink-2); letter-spacing: -0.01em; }
@@ -351,7 +355,7 @@ button.letter-from:hover { color: var(--air-blue); text-decoration: underline; }
 .otp .digits { font: 600 var(--t-xl)/1 var(--code); letter-spacing: 0.1em; }
 .otp .hint { display: inline-flex; align-items: center; gap: 4px; color: var(--air-blue); font-weight: 650; font-size: var(--t-xs); }
 .otp:hover { border-color: var(--air-blue); }
-.letter-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; color: var(--ink-3); font-size: var(--t-xs); }
+.letter-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; color: var(--ink-3); font-size: var(--t-xs); }
 /* The trail is one flex item: the latest-per-channel chips and one expander per retried channel. */
 .letter-trail .trail { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
 .sent, .failed { display: inline-flex; align-items: center; gap: 4px; }
