@@ -5,6 +5,7 @@
 #   tools/ui-check.sh                              # every case in tests/ui/cases.mjs
 #   ONLY=inbox-loads,rules-loads tools/ui-check.sh
 #   DEVICES=0 tools/ui-check.sh                    # seed no phones
+#   SHOTS=/tmp/shots tools/ui-check.sh             # write a PNG of every case for the visual pass
 #   PORT=8765 CDP_PORT=9223 CHROME=/path/to/chrome tools/ui-check.sh
 set -euo pipefail
 
@@ -99,6 +100,7 @@ fi
 
 args=(--base "http://127.0.0.1:$PORT" --cdp "http://127.0.0.1:$CDP_PORT" --devices "$DEVICES")
 if [ -n "${ONLY:-}" ]; then args+=(--only "$ONLY"); fi
+if [ -n "${SHOTS:-}" ]; then args+=(--shots "$SHOTS"); fi
 
 node "$REPO/tools/ui-check.mjs" "${args[@]}" || status=$?
 

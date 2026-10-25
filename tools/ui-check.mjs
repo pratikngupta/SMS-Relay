@@ -3,9 +3,11 @@
 // tools/ui-check.sh owns the server and Chrome lifecycle; this file only talks to Chrome.
 //
 //   node tools/ui-check.mjs --base http://127.0.0.1:8765 --cdp http://127.0.0.1:9223 --only inbox-loads --devices 2
+//   add --shots /some/dir to write a PNG of every case for the visual pass
 //
 // Cases live in tests/ui/cases.mjs. A case passes when its `check` expression evaluates to
 // exactly true and the page logged no console errors while it ran.
+import { writeFileSync, mkdirSync } from "node:fs";
 import { cases } from "../tests/ui/cases.mjs";
 
 const DEFAULT_WIDTH = 1440;
@@ -24,6 +26,7 @@ const base = (opt("base") || "http://127.0.0.1:8765").replace(/\/$/, "");
 const cdp = (opt("cdp") || "http://127.0.0.1:9223").replace(/\/$/, "");
 const only = (opt("only") || "").split(",").map((name) => name.trim()).filter(Boolean);
 const devices = Number(opt("devices") ?? 2);
+const shots = opt("shots");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -184,6 +187,18 @@ async function main() {
       outcome = await runCase(devtools, testCase, index);
     } catch (error) {
       outcome = { ok: false, value: null, detail: error.message };
+    }
+    if (shots) {
+      // Assertions prove the DOM exists; a picture is the only way to check that it looks right.
+      // A capture failure is reported but never counts as a case failure.
+      try {
+        mkdirSync(shots, { recursive: true });
+        const png = await devtools.send("Page.captureScreenshot", { format: "png" });
+        const suffix = `${(testCase.width ?? DEFAULT_WIDTH) < 500 ? "-mobile" : ""}${testCase.dark ? "-dark" : ""}`;
+        writeFileSync(`${shots}/${testCase.name}${suffix}.png`, Buffer.from(png.data, "base64"));
+      } catch (error) {
+        console.log(`      screenshot failed for ${testCase.name}: ${error.message}`);
+      }
     }
     if (outcome.ok) {
       passed += 1;
