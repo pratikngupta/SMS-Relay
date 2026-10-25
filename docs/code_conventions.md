@@ -87,8 +87,9 @@ SMS are letters relayed from your phone. Keep these choices consistent:
   (`.code-hero`). Don't add stripes, gradients or colored borders elsewhere.
 - **Fewer boxes:** surfaces only where content is interactive (inbox panes, code card, flow
   nodes, modals). Elsewhere use type, spacing and 1px rules (`--rule`).
-- **Messages are letters:** arrival time sits in a quiet left rail (24-hour clock above the
-  date), not a stamp or ring; unread is a dot plus blue ink.
+- **Messages are letters:** arrival time sits in a quiet left rail as a 24-hour clock, not a stamp
+  or ring; the day is said once per group in a `.day-divider`, not on every letter. Unread is a
+  dot plus blue ink.
 - **Single-phone first:** the inbox opens with the phone strip; phone filters/switchers only
   appear when more than one phone exists (`multiPhone()` in `app.js`).
 - **Motion only on action:** the code card's arrival and the "Copied" stamp. Everything is
