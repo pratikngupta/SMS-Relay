@@ -109,7 +109,8 @@ export function deliveryTrail(deliveries) {
     }).join("");
     lines.push(`<details class="attempts"><summary>${history.length} attempts</summary><ul>${rows}</ul></details>`);
   }
-  return lines.length ? `<span class="trail">${lines.join("")}</span>` : "";
+  // A div, not a span: the expander is flow content and cannot sit inside phrasing content.
+  return lines.length ? `<div class="trail">${lines.join("")}</div>` : "";
 }
 
 export function categoryStamp(m) {

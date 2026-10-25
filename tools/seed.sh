@@ -108,7 +108,8 @@ FIRST_SEC=$((NOW_MS / 1000))
 sqlite3 sms_archive.db "INSERT INTO deliveries (message_id, channel, status, error, created_at) VALUES
   ($first_id, 'ntfy', 'failed', 'Connection refused', datetime($FIRST_SEC - 90, 'unixepoch') || ' UTC'),
   ($first_id, 'ntfy', 'failed', 'Connection refused', datetime($FIRST_SEC - 60, 'unixepoch') || ' UTC'),
-  ($first_id, 'email', 'sent', NULL, '$NOW_TEXT');"
+  ($first_id, 'ntfy', 'sent', NULL, '$NOW_TEXT'),
+  ($first_id, 'email', 'failed', 'Email channel is not set up', '$NOW_TEXT');"
 
 # The Rules page is empty on a fresh install, so seed a watch rule too.
 # "battery" is the metric key in app/watch.py:WATCH_METRICS, not the heartbeat field name.

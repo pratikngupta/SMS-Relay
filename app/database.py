@@ -371,12 +371,16 @@ def update_messages(settings: Settings, action: str, ids: list[int] | None = Non
         return cursor.rowcount
 
 
-def record_delivery(settings: Settings, message_id: int, channel: str, ok: bool, error: str | None = None) -> None:
+def record_delivery(settings: Settings, message_id: int, channel: str, ok: bool, error: str | None = None) -> str:
+    # Returns the stored timestamp so the live event carries the same time the row got: the
+    # attempt history sorts by it, and the browser's clock would not agree with the server's.
+    created_at = _utc_text()
     with connect(settings) as conn:
         conn.execute(
             "INSERT INTO deliveries (message_id, channel, status, error, created_at) VALUES (?, ?, ?, ?, ?)",
-            (message_id, channel, "sent" if ok else "failed", error, _utc_text()),
+            (message_id, channel, "sent" if ok else "failed", error, created_at),
         )
+    return created_at
 
 
 def message_stats(settings: Settings, tz_offset_minutes: int = 0, days: int = 14) -> dict:

@@ -179,14 +179,14 @@ def dispatch_message(settings: Settings, message: dict) -> None:
     )
     for channel in resolve_channels(settings, list(dict.fromkeys(decision["channel_ids"]))):
         ok, error = send_to_channel(settings, channel, notification)
-        record_delivery(settings, message["id"], channel["name"], ok, error)
+        created_at = record_delivery(settings, message["id"], channel["name"], ok, error)
         level = "INFO" if ok else "ERROR"
         via = f" via rule \"{decision['rule']['name']}\"" if decision["rule"] else ""
         record_log(
             settings, level, "Message forwarded" if ok else "Forwarding failed",
             f"Message #{message['id']} → {channel['name']}{via}" + (f": {error}" if error else ""),
         )
-        broker.publish("delivery", {"message_id": message["id"], "channel": channel["name"], "status": "sent" if ok else "failed", "error": error})
+        broker.publish("delivery", {"message_id": message["id"], "channel": channel["name"], "status": "sent" if ok else "failed", "error": error, "created_at": created_at})
 
 
 def send_alert(settings: Settings, title: str, body: str) -> None:
