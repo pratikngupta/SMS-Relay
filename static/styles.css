@@ -552,8 +552,10 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .copy-field { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .copy-field .input { flex: 1; min-width: 200px; }
 .mono-ish { font-family: var(--code); font-size: 13px; }
-.note { padding: 10px 12px; border-left: 3px solid var(--rule-strong); background: var(--sheet); color: var(--ink-2); font-size: var(--t-xs); }
+// A hairline rule, not a coloured tab: `.note` is help text, not a status card.
+.note { padding: 10px 12px; border-left: 1px solid var(--rule-strong); background: var(--sheet); color: var(--ink-2); font-size: var(--t-xs); }
 .note.ok { border-left-color: var(--good); color: var(--ink); }
+.note.ok::before { content: "✓ "; }
 .save-bar {
   position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; align-items: center; gap: 14px;
   padding: 14px 0; background: linear-gradient(transparent, var(--paper) 35%);
