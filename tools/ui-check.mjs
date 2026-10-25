@@ -13,7 +13,7 @@ import { cases } from "../tests/ui/cases.mjs";
 const DEFAULT_WIDTH = 1440;
 const DEFAULT_HEIGHT = 1000;
 const DEFAULT_WAIT = 2500; // let the view's fetches land
-const SETUP_SETTLE = 600; // time for a setup click to repaint
+const SETUP_SETTLE = 600; // time for a setup click to repaint; a case whose setup chains async work declares `settle`
 const COMMAND_TIMEOUT_MS = 30000;
 
 const argv = process.argv.slice(2);
@@ -136,7 +136,7 @@ async function runCase(devtools, testCase, index) {
     if (setup.exceptionDetails) {
       return { ok: false, value: null, detail: `setup failed: ${setup.exceptionDetails.text}` };
     }
-    await sleep(SETUP_SETTLE);
+    await sleep(testCase.settle ?? SETUP_SETTLE);
   }
 
   for (const key of testCase.keys ?? []) {

@@ -7,6 +7,7 @@
 //   dark   force prefers-color-scheme (default light)
 //   wait   ms to let the view's fetches settle after navigating (default 2500)
 //   setup  JS run before the check — clicks, typing, anything that mutates the page
+//   settle ms to let a setup's async work land before the check (default 600)
 //   keys   keydowns dispatched after setup, as { key, code }
 //   check  JS expression that must evaluate to exactly true
 //   devices  the DEVICES value this fixture needs; the case is skipped otherwise
@@ -14,6 +15,10 @@
 // A case also fails if the page logged anything to the console as an error while it ran.
 // Checks must target content the dashboard's own JS produced: the view containers are static
 // markup in index.html, so asserting on them passes even when app.js fails to import.
+// A heartbeat the check has to see has to be posted synchronously: an unawaited fetch can land
+// after the check runs, which makes a genuine redraw look like a failure.
+const beat = (device) => `(() => { const x = new XMLHttpRequest(); x.open("POST", "/api/heartbeat", false); x.setRequestHeader("Content-Type", "application/json"); x.setRequestHeader("Authorization", "Bearer tokA"); x.send(JSON.stringify({ type: "heartbeat", device_name: "${device}", battery_level: 55, latency_ms: 30, timestamp: Date.now() })); return x.status; })()`;
+
 export const cases = [
   { name: "inbox-loads", view: "inbox", check: 'document.querySelectorAll(".letter").length > 0' },
   { name: "rules-loads", view: "rules", check: '!!document.querySelector("#ruleList li")' },
@@ -122,12 +127,19 @@ export const cases = [
     check: "document.querySelector('#previewForm .field.grow') === null" },
   // Registers a third phone, so it has to run last: every later case would see three devices.
   // ui-check.sh starts the relay with SMS_API_TOKEN=tokA, which is the token this heartbeat uses.
-  { name: "device-event-redraws-wires", view: "rules", devices: 2,
-    setup: "fetch('/api/heartbeat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tokA' }, body: JSON.stringify({ type: 'heartbeat', device_name: 'Nexus One', battery_level: 55, latency_ms: 30, timestamp: Date.now() }) })",
+  { name: "device-event-redraws-wires", view: "rules", devices: 2, settle: 1500,
+    setup: beat("Nexus One"),
     check: "document.querySelectorAll('#flowSource .source-node').length === 3 && document.querySelector('#flowSource .source-node[data-node=\"src-0\"] strong').textContent === 'Nexus One' && !!document.querySelector('#flowWires path[data-from=\"src-0\"][data-to=\"fallback\"]')" },
   // A flow redraw throws away the wires, so a preview highlight that is still live has to be
-  // re-applied to the new ones — and re-keyed to the phone that actually fed the rule.
-  { name: "redraw-keeps-the-preview-highlight", view: "rules", devices: 2,
-    setup: "const form = document.querySelector('#previewForm'); form.elements.sender.value = 'HDFC Bank'; form.elements.message.value = 'Your OTP is 12345'; form.elements.device_name.value = 'Samsung Galaxy S22'; form.requestSubmit(); fetch('/api/heartbeat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tokA' }, body: JSON.stringify({ type: 'heartbeat', device_name: 'Nexus One', battery_level: 55, latency_ms: 30, timestamp: Date.now() }) })",
+  // re-applied to the new ones — and re-keyed to the phone that actually fed the rule. The
+  // heartbeat is deliberately delayed so the preview has answered before the redraw happens.
+  { name: "redraw-keeps-the-preview-highlight", view: "rules", devices: 2, settle: 1500,
+    setup: "document.querySelector('#previewForm').elements.sender.value = 'HDFC Bank'; document.querySelector('#previewForm').elements.message.value = 'Your OTP is 12345'; document.querySelector('#previewForm').elements.device_name.value = 'Samsung Galaxy S22'; document.querySelector('#previewForm').requestSubmit(); setTimeout(() => " + beat("Nexus One") + ", 400)",
     check: "document.querySelectorAll('#flowSource .source-node').length === 3 && [...document.querySelectorAll('#flowWires path.lit')].map(p => `${p.dataset.from}>${p.dataset.to}`).sort().join() === 'rule-1>ch-email,src-1>rule-1'" },
+  // A remembered route is only worth replaying while it still exists: preview a rule, delete it,
+  // then let a phone check in. Without clearing the remembered route the redraw replays the dead
+  // rule's keys, and every wire that is not one of them gets dimmed.
+  { name: "deleted-rule-clears-the-preview-highlight", view: "rules", devices: 2, settle: 1500,
+    setup: "document.querySelector('#previewForm').elements.sender.value = 'HDFC Bank'; document.querySelector('#previewForm').elements.message.value = 'Your OTP is 12345'; document.querySelector('#previewForm').elements.device_name.value = 'Samsung Galaxy S22'; document.querySelector('#previewForm').requestSubmit(); setTimeout(() => { document.querySelector('#ruleList .rule-node [data-delete-rule]').click(); document.querySelector('#modal .btn.primary').click(); setTimeout(() => " + beat("Nexus One") + ", 400); }, 250)",
+    check: "document.querySelectorAll('#ruleList .rule-node').length === 2 && document.querySelectorAll('#flowSource .source-node').length === 3 && document.querySelectorAll('#flowWires path').length > 0 && document.querySelectorAll('#flowWires path.dim').length === 0" },
 ];

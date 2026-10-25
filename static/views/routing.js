@@ -18,6 +18,9 @@ export async function loadForwarding() {
     state.channelTypes = types;
     state.channels = channels;
     state.rules = rules;
+    // Rules and channels have just changed, so a remembered preview route may point at wiring
+    // that no longer exists; replaying it would dim every wire on the next redraw.
+    lastPreview = null;
     renderRoutingFlow();
   } catch (error) { toastError(error); }
 }
