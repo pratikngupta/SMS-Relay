@@ -550,7 +550,9 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .settings-index { position: sticky; top: 84px; display: grid; gap: 2px; }
 .settings-index button { border: 0; background: none; padding: 7px 10px; border-radius: var(--radius-sm); text-align: left; color: var(--ink-2); font-weight: 600; }
 .settings-index button:hover { background: var(--sheet-2); color: var(--ink); }
-.set { padding: 4px 0 30px; margin-bottom: 30px; border-bottom: 1px solid var(--rule); scroll-margin-top: 80px; }
+/* The settings index pins at 84px, so a jump that lands at 80 puts the heading above the nav the
+   user just clicked. Same arithmetic as the rules index: land below the pinned band. */
+.set { padding: 4px 0 30px; margin-bottom: 30px; border-bottom: 1px solid var(--rule); scroll-margin-top: 130px; }
 .set h2 { font-size: var(--t-xl); }
 .set > p { margin: 4px 0 8px; color: var(--ink-2); }
 .field { display: grid; gap: 6px; margin: 16px 0; align-content: start; }
@@ -637,7 +639,7 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .nav-item .badge { position: absolute; top: 0; left: 54%; font-size: 10px; min-width: 17px; line-height: 17px; padding: 0 5px; }
   .main { padding: 18px 16px calc(92px + env(safe-area-inset-bottom)); }
   .view-head h1 { font-size: var(--t-2xl); }
-  .rules-index { top: 60px; overflow-x: auto; }
+  .rules-index { top: 60px; }
   /* At this width the index wraps to two rows, so its band is taller and jumps need more room. */
   .flow, .try, .rule-block { scroll-margin-top: 150px; }
   .strip-line h2 { font-size: var(--t-xl); }

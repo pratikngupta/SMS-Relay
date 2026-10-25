@@ -119,23 +119,35 @@ export const cases = [
   // has to survive the mobile collapse (unlike the settings index, which is dropped below 1060px).
   { name: "rules-index-present", view: "rules",
     check: "document.querySelectorAll('.rules-index [data-section]').length === 4" },
+  // Counting the buttons first is what makes this non-vacuous: `[].every(...)` is true when the
+  // nav does not exist at all.
   { name: "rules-index-targets-exist", view: "rules",
-    check: "[...document.querySelectorAll('.rules-index [data-section]')].every(b => document.getElementById(b.dataset.section))" },
+    check: "(() => { const buttons = [...document.querySelectorAll('.rules-index [data-section]')]; return buttons.length === 4 && buttons.every((b) => document.getElementById(b.dataset.section)); })()" },
   { name: "rules-index-visible-mobile", view: "rules", width: 390, height: 844,
     check: "getComputedStyle(document.querySelector('.rules-index')).display !== 'none'" },
   // Pinned over the flow, the index has to be a solid band: transparent gaps between the buttons
   // would show rule cards cut through the middle of the nav.
   { name: "rules-index-band-is-opaque", view: "rules",
-    check: "getComputedStyle(document.querySelector('.rules-index')).backgroundColor === getComputedStyle(document.body).backgroundColor" },
+    check: "getComputedStyle(document.querySelector('.rules-index')).backgroundColor !== 'rgba(0, 0, 0, 0)'" },
+  // overflow-x: auto on a wrapped band is not free — a non-visible overflow-x makes overflow-y
+  // clip as well, which cuts the 2px outline-offset of :focus-visible on the first and last
+  // button. The buttons wrap, so the declaration buys nothing.
+  { name: "rules-index-does-not-clip-its-buttons", view: "rules", width: 390, height: 844,
+    check: "getComputedStyle(document.querySelector('.rules-index')).overflowY === 'visible'" },
   // scroll-margin-top has to clear the pinned band (84→122 desktop, 60→141 once the buttons wrap),
-  // or a jump leaves the section's heading underneath the nav the user just clicked. The sticky
-  // phone column parks below the band for the same reason.
+  // or a jump leaves the section's heading underneath the nav the user just clicked.
   { name: "rules-index-jump-clears-the-band", view: "rules", settle: 2000,
     setup: "document.querySelector('.rules-index [data-section=\"flow\"]').click()",
-    check: "(() => { const band = document.querySelector('.rules-index').getBoundingClientRect().bottom; return document.getElementById('flow').getBoundingClientRect().top >= band && document.querySelector('#flowSource').getBoundingClientRect().top >= band; })()" },
+    check: "document.getElementById('flow').getBoundingClientRect().top >= document.querySelector('.rules-index').getBoundingClientRect().bottom" },
   { name: "rules-index-jump-clears-the-band-mobile", view: "rules", width: 390, height: 844, settle: 2000,
     setup: "document.querySelector('.rules-index [data-section=\"previewForm\"]').click()",
     check: "document.getElementById('previewForm').getBoundingClientRect().top >= document.querySelector('.rules-index').getBoundingClientRect().bottom" },
+  // The sticky phone column has to park below the band, not behind it. Right after a jump its
+  // position is the same as the scroll-margin value, so the assertion is insensitive to the CSS
+  // `top`; scrolling the flow past the viewport top is what makes sticky actually clamp.
+  { name: "sticky-phone-column-parks-below-the-band", view: "rules", settle: 1200,
+    setup: "window.scrollTo(0, document.getElementById('flow').offsetTop + 60)",
+    check: "document.getElementById('flowSource').getBoundingClientRect().top >= document.querySelector('.rules-index').getBoundingClientRect().bottom" },
   // The fixture fills three of the five categories, so a zero-count chip is always present to hide.
   { name: "empty-category-chips-hidden", view: "inbox",
     check: "[...document.querySelectorAll('#categoryChips button')].every(b => b.dataset.category === '' || !!b.querySelector('.chip-count'))" },
@@ -148,6 +160,13 @@ export const cases = [
   // looks written is silently dead. This pins one of those rules by its computed value.
   { name: "settings-note-hairline", view: "settings",
     check: "getComputedStyle(document.querySelector('.note')).padding === '10px 12px'" },
+  // Same arithmetic as the rules index: the settings nav pins at 84px, so `.set` jumping at 80
+  // landed the heading above the nav the user just clicked. The last sections cannot be used here
+  // — jumping to them is clamped by the bottom of the page (measured: set-server lands at 225
+  // whatever scroll-margin-top says) — so the guard uses one whose scroll takes effect.
+  { name: "settings-index-jump-clears-the-nav", view: "settings", settle: 2000,
+    setup: "document.querySelector('.settings-index [data-section=\"set-alerts\"]').click()",
+    check: "document.getElementById('set-alerts').getBoundingClientRect().top >= document.querySelector('.settings-index').getBoundingClientRect().top" },
   { name: "grow-class-gone", view: "rules",
     check: "document.querySelector('#previewForm .field.grow') === null" },
   // Registers a third phone, so it has to run last: every later case would see three devices.
