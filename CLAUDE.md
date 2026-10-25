@@ -38,7 +38,8 @@ syntax newer than 3.12.
 
 ## Testing
 
-There is **no automated test suite** yet (see HANDOVER.md). Verify changes like this:
+There is **no automated test suite** yet (see HANDOVER.md); the UI harness below is the only
+automated verification. Verify changes like this:
 
 1. **Never test against the real working directory.** `.sms-relay-settings.json` there holds
    real SMTP credentials and `sms_archive.db` is real data; ingesting a test SMS would send a
@@ -55,7 +56,14 @@ There is **no automated test suite** yet (see HANDOVER.md). Verify changes like 
    (SMS → 201, heartbeat to `/api/sms` → 201, `/api/heartbeat` → 200).
 4. Re-run the security regression list in `docs/security.md` after touching auth, middleware,
    or ingestion.
-5. For UI changes, drive headless Chrome (`/Applications/Google Chrome.app/...` with
+5. **UI changes: run the harness.** `tools/ui-check.sh` copies `main.py app static` into a temp
+   dir, seeds a known archive with `tools/seed.sh`, drives headless Chrome over the DevTools
+   protocol and asserts on the DOM. Cases live in `tests/ui/cases.mjs`; a case passes only if
+   its `check` expression is `true` **and** the page logged no console errors. Narrow the run
+   with `ONLY=inbox-loads,rules-loads`; `DEVICES` (0/1/2) sets how many phones the seed
+   registers, and `PORT`/`CDP_PORT`/`CHROME`/`PYTHON` override 8765/9223, the Chrome binary and
+   `.venv/bin/python`.
+6. For UI changes, drive headless Chrome (`/Applications/Google Chrome.app/...` with
    `--headless=new`, DevTools protocol via Node's built-in `WebSocket`) to screenshot desktop
    (1440×1000) and mobile (390×844) in light and dark, and check the console for errors. Hash
    navigation (`#phones`) doesn't reload the page; navigate to a different path to force a reload.
