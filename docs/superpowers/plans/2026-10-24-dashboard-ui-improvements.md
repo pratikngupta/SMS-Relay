@@ -278,8 +278,8 @@ Seed order in `tools/seed.sh` is fixed: device 0 = `Samsung Galaxy S22`, device 
   check: "!!document.querySelector('#flowWires path[data-from=\"src-0\"][data-to=\"rule-1\"]') && !document.querySelector('#flowWires path[data-from=\"src-1\"][data-to=\"rule-1\"]')" },
 { name: "wires-from-every-phone", view: "rules",
   check: "[...document.querySelectorAll('#flowWires path[data-to=\"rule-2\"]')].map(p => p.dataset.from).sort().join() === 'src-0,src-1'" },
-{ name: "rule-with-dead-phone-still-wires", view: "rules",
-  check: "document.querySelectorAll('#flowWires path[data-to=\"rule-3\"]').length === 2" },
+{ name: "rule-with-dead-phone-wires-nothing", view: "rules",
+  check: "document.querySelectorAll('#flowWires path[data-to=\"rule-3\"]').length === 0 && document.querySelector('[data-node=\"rule-3\"] .rule-desc').textContent.includes('no connected phone named Ghost Phone')" },
 { name: "fallback-wires-from-all", view: "rules",
   check: "document.querySelectorAll('#flowWires path[data-to=\"fallback\"]').length === 2" },
 ```
@@ -319,14 +319,26 @@ In `renderRoutingFlow`, emit `data-node="src-${i}"` for each phone, keeping `sta
 
 ```js
 export function sourcesFor(rule) {
-  const keys = state.devices.map((_, i) => `src-${i}`);
+  // With no registered phone, renderRoutingFlow still emits one placeholder source, keyed src-0.
+  const keys = state.devices.length ? state.devices.map((_, i) => `src-${i}`) : ["src-0"];
   if (!rule || !rule.match_device) return keys;
-  const pinned = state.devices.map((d, i) => d.device_name === rule.match_device ? `src-${i}` : null).filter(Boolean);
-  return pinned.length ? pinned : keys;
+  return state.devices.map((d, i) => d.device_name === rule.match_device ? `src-${i}` : null).filter(Boolean);
 }
 ```
 
-The `pinned.length ? pinned : keys` fallback is Review Focus item 2: a rule naming a phone that no longer exists must still draw, and must not silently draw nothing.
+Review Focus item 2: a rule pinned to a phone that is not registered returns no sources, so it draws
+no wires — the rule can never fire, and wiring it to every phone would say the opposite. The rule
+card has to explain itself, so in `describeRule` replace
+`if (r.match_device && multiPhone()) conds.push(...)` with:
+
+```js
+if (r.match_device) {
+  const connected = state.devices.some((d) => d.device_name === r.match_device);
+  conds.push(connected
+    ? `it came from <b>${escapeHtml(r.match_device)}</b>`
+    : `no connected phone named <b>${escapeHtml(r.match_device)}</b> has sent anything`);
+}
+```
 
 Replace `link("src", \`rule-${r.id}\`, !r.enabled)` with `for (const key of sourcesFor(r)) link(key, \`rule-${r.id}\`, !r.enabled);`, and replace `link("src", "fallback", false)` with `for (const key of sourcesFor(null)) link(key, "fallback", false);`.
 
