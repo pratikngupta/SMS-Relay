@@ -113,6 +113,13 @@ export const cases = [
   // The fixture fills three of the five categories, so a zero-count chip is always present to hide.
   { name: "empty-category-chips-hidden", view: "inbox",
     check: "[...document.querySelectorAll('#categoryChips button')].every(b => b.dataset.category === '' || !!b.querySelector('.chip-count'))" },
+  // Unstyled leftovers: the watch card's footer line and the activity feed's dot rail.
+  { name: "watch-meta-styled", view: "rules",
+    check: "!!document.querySelector('.watch-meta') && getComputedStyle(document.querySelector('.watch-meta')).color === getComputedStyle(document.querySelector('.watch-says')).color" },
+  { name: "timeline-has-rule", view: "activity",
+    check: "getComputedStyle(document.querySelector('.timeline'), '::before').content !== 'none'" },
+  { name: "grow-class-gone", view: "rules",
+    check: "document.querySelector('#previewForm .field.grow') === null" },
   // Registers a third phone, so it has to run last: every later case would see three devices.
   // ui-check.sh starts the relay with SMS_API_TOKEN=tokA, which is the token this heartbeat uses.
   { name: "device-event-redraws-wires", view: "rules", devices: 2,

@@ -479,7 +479,6 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .block-head { display: grid; gap: 8px; margin-bottom: 16px; }
 .block-head h2 { font-size: var(--t-xl); }
 .block-head p { color: var(--ink-2); max-width: 62ch; }
-.watch-list { display: grid; gap: 12px; }
 .watch-card { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); }
 .watch-card.tripped { border-color: var(--air-red); background: color-mix(in srgb, var(--air-red-soft) 50%, var(--sheet)); }
 .watch-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -488,6 +487,7 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .watch-state.ok { color: var(--good-ink); }
 .watch-state.tripped { color: var(--air-red); }
 .watch-says { color: var(--ink-2); font-size: 13.5px; max-width: 66ch; }
+.watch-meta { color: var(--ink-2); font-size: var(--t-xs); }
 .watch-says b { color: var(--ink); font-weight: 650; }
 .readings { display: grid; gap: 8px; }
 .reading { display: grid; grid-template-columns: 140px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
@@ -516,6 +516,11 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .volume { margin-bottom: 26px; padding: 16px 18px 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--sheet); }
 .log-tools { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }
 .log-tools .search { width: min(320px, 100%); }
+/* The rail: a hairline through the centres of the dots — 56px time + 12px gap puts the 9px dot
+   at 68, so its centre is 72.5. (The 14px column itself is centred on 75, but the dot sits at its
+   start, so 75 would clip the dot's right edge.) */
+.timeline { position: relative; }
+.timeline::before { content: ""; position: absolute; left: 72px; top: 10px; bottom: 10px; width: 1px; background: var(--rule); }
 .day { margin-top: 22px; }
 .day h2 { position: sticky; top: 60px; z-index: 2; padding: 8px 0; background: var(--paper); font-size: var(--t-lg); }
 .log { display: grid; grid-template-columns: 56px 14px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
@@ -642,9 +647,9 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
   .channel-tags, .channel-actions { grid-column: 1; }
   .try-fields, .field-row { grid-template-columns: minmax(0, 1fr); }
   .rule-block { margin-top: 22px; padding: 18px 0 26px; }
-  .watch-card { grid-template-columns: minmax(0, 1fr); }
   .reading { grid-template-columns: 100px minmax(0, 1fr) auto; gap: 8px; }
   .log { grid-template-columns: 48px 12px minmax(0, 1fr); gap: 8px; }
+  .timeline::before { left: 60px; }
   .day h2 { top: 54px; }
   .toasts { bottom: calc(80px + env(safe-area-inset-bottom)); right: 16px; width: calc(100vw - 32px); }
 }
