@@ -40,12 +40,19 @@ export const cases = [
   { name: "codes-panel-unfiltered", view: "inbox",
     setup: "document.querySelector('#categoryChips button[data-category=\"low\"]').click()",
     check: '!!document.querySelector("#codeHero .code-digits")' },
+  { name: "codes-panel-dark-contrast", view: "inbox", dark: true,
+    check: '!!document.querySelector("#codeHero .code-card")' },
+  // Everything below dismisses codes, and dismissals are remembered in this browser, so these
+  // cases have to come after the ones that expect to see codes.
   { name: "codes-panel-expired", view: "inbox",
     setup: 'document.querySelector("[data-hero-dismiss]").click()',
     check: '!!document.querySelector("#codeHero .code-digits") && !document.querySelector("#codeHero .ring") && /ago/i.test(document.querySelector("#codeHero .code-meta").textContent)' },
   { name: "codes-panel-empty", view: "inbox",
-    setup: 'document.querySelector("[data-hero-dismiss]").click(); document.querySelector("[data-hero-dismiss]").click()',
-    check: '!!document.querySelector("#codeHero .codes-empty") && getComputedStyle(document.querySelector("#codeHero")).backgroundImage === "none"' },
-  { name: "codes-panel-dark-contrast", view: "inbox", dark: true,
-    check: '!!document.querySelector("#codeHero .code-card")' },
+    setup: "while (document.querySelector('[data-hero-dismiss]')) document.querySelector('[data-hero-dismiss]').click()",
+    check: '!!document.querySelector("#codeHero .codes-empty") && getComputedStyle(document.querySelector("#codeHero")).backgroundImage === "none" && document.querySelectorAll(".otp").length === 2' },
+  // The codes dismissed above are still hidden on this fresh page load; the setup clears the
+  // stored ids so a later case could start from the full fixture again.
+  { name: "codes-panel-dismiss-persist", view: "inbox",
+    setup: "localStorage.removeItem('smsRelayDismissedCodes')",
+    check: '!!document.querySelector("#codeHero .codes-empty")' },
 ];

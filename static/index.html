@@ -77,7 +77,10 @@
   <main class="main" id="main" tabindex="-1">
     <!-- ============================================================ Inbox -->
     <section class="view" id="view-inbox" aria-labelledby="inboxTitle">
-      <div class="code-hero" id="codeHero" aria-live="polite"></div>
+      <div class="code-hero empty" id="codeHero">
+        <p class="sr-only" id="codeHeroStatus" role="status"></p>
+        <div id="codeHeroPanel"></div>
+      </div>
       <h1 class="sr-only" id="inboxTitle">Inbox</h1>
       <div class="phone-strip" id="phoneStrip"></div>
 

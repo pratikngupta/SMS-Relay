@@ -1,8 +1,19 @@
 import { escapeHtml, timeTag } from "../lib/format.js?v=12";
 import { $, icon } from "../lib/dom.js?v=12";
 import { api, copyText, toastError } from "../lib/http.js?v=12";
+import { storage } from "../lib/util.js?v=12";
 import { CODE_TTL_SECONDS, multiPhone, state } from "../lib/state.js?v=12";
 import { refreshCounts, renderThread } from "./inbox.js?v=12";
+
+const DISMISSED_KEY = "smsRelayDismissedCodes";
+const DISMISSED_LIMIT = 50; // per-browser, so keep the remembered list bounded
+
+// Restored at import time so the first render already knows what the reader hid.
+state.dismissedCodes = new Set((storage(DISMISSED_KEY) || "").split(",").filter(Boolean).map(Number));
+
+function saveDismissed() {
+  storage(DISMISSED_KEY, [...state.dismissedCodes].slice(-DISMISSED_LIMIT).join(","));
+}
 
 // Only the ring depends on freshness: an older code still belongs at the top of the inbox.
 export function isLive(m) {
@@ -14,11 +25,12 @@ export async function loadCodes() {
     // Unfiltered on purpose: the panel is a fixed instrument at the top of the inbox, not a
     // slice of the conversation, phone or category the reader happens to have selected.
     const recent = await api(`/messages?limit=20`);
-    state.recentCodes = recent
-      .filter((m) => m.otp_code && !state.dismissedCodes.has(m.id))
-      .sort((a, b) => b.received_ts - a.received_ts);
+    state.recentCodes = recent.filter((m) => m.otp_code);
     renderCodeHero();
-  } catch (error) { toastError(error); }
+  } catch (error) {
+    toastError(error);
+    renderCodeHero({ failed: true }); // never leave the panel blank inside the stripe
+  }
 }
 
 export function codeGroups(code) {
@@ -40,14 +52,21 @@ export function ringState(m) {
   };
 }
 
-export function renderCodeHero({ arrived = false } = {}) {
+export function renderCodeHero({ arrived = false, failed = false } = {}) {
   const hero = $("#codeHero");
-  // Dismissals happen between refetches, so drop them here rather than relying on loadCodes.
-  state.recentCodes = state.recentCodes.filter((m) => !state.dismissedCodes.has(m.id));
+  const panel = $("#codeHeroPanel");
+  const status = $("#codeHeroStatus");
+  // Single place that trims dismissals and keeps the list newest first, whoever changed it last.
+  state.recentCodes = state.recentCodes
+    .filter((m) => !state.dismissedCodes.has(m.id))
+    .sort((a, b) => b.received_ts - a.received_ts);
   const m = state.recentCodes[0] || null;
   hero.classList.toggle("empty", !m);
   if (!m) {
-    hero.innerHTML = `<div class="codes-empty"><strong>No codes yet</strong><p>Codes from your phone's SMS land here the moment they arrive.</p></div>`;
+    panel.innerHTML = failed
+      ? `<div class="codes-empty"><strong>Couldn't load codes</strong><p>The relay didn't answer. Reload this page to try again.</p></div>`
+      : `<div class="codes-empty"><strong>No codes yet</strong><p>Codes from your phone's SMS land here the moment they arrive.</p></div>`;
+    status.textContent = failed ? "Couldn't load codes" : "No codes yet";
     return;
   }
   const ring = isLive(m) ? ringState(m) : null;
@@ -58,7 +77,7 @@ export function renderCodeHero({ arrived = false } = {}) {
       <span>${timeTag(code.received_ts)}</span>
       <button class="code-mini" type="button" data-copy-code="${escapeHtml(code.otp_code)}" title="Copy ${escapeHtml(code.otp_code)}">${escapeHtml(code.otp_code)}</button>
     </li>`).join("");
-  hero.innerHTML = `
+  panel.innerHTML = `
     <div class="code-card">
       <div>
         <div class="code-label">${label}</div>
@@ -76,9 +95,10 @@ export function renderCodeHero({ arrived = false } = {}) {
         </div>` : ""}
         <button class="btn primary" type="button" data-hero-copy>${icon("copy")}Copy code</button>
       </div>
-      ${others ? `<ul class="code-list">${others}</ul>` : ""}
+      ${others ? `<ul class="code-list" aria-label="Recent codes">${others}</ul>` : ""}
     </div>
     <button class="icon-btn code-close" type="button" data-hero-dismiss aria-label="Hide this code">${icon("x")}</button>`;
+  status.textContent = `Latest code ${m.otp_code} from ${m.sender}`;
   if (arrived) {
     hero.classList.remove("arrived");
     void hero.offsetWidth; // restart the arrival animation
@@ -123,6 +143,7 @@ $("#codeHero").addEventListener("click", async (event) => {
   if (event.target.closest("[data-hero-dismiss]")) {
     if (!m) return;
     state.dismissedCodes.add(m.id);
+    saveDismissed();
     renderCodeHero();
     return;
   }
