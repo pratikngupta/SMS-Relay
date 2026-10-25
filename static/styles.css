@@ -235,7 +235,8 @@ textarea.input { resize: vertical; min-height: 72px; line-height: 1.45; }
 .strip-battery, .strip-signal, .strip-watch { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); }
 .strip-battery strong, .strip-signal strong, .strip-watch strong { color: var(--ink); font-weight: 650; }
 .strip-battery .i, .strip-signal .i, .strip-watch .i { color: var(--ink-3); }
-.strip-battery.warn strong, .strip-signal.warn strong, .strip-watch.warn strong { color: var(--air-red); }
+// Only the signal and watch chips can be "warn": low battery is shown by the glyph fill.
+.strip-signal.warn strong, .strip-watch.warn strong { color: var(--air-red); }
 .battery-glyph { width: 30px; height: 15px; flex: 0 0 auto; }
 .battery-glyph .case { fill: none; stroke: var(--ink-2); stroke-width: 1.4; }
 .battery-glyph .cap { fill: var(--ink-2); }
