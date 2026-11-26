@@ -201,6 +201,28 @@ def init_db(settings: Settings) -> None:
                 PRIMARY KEY (rule_id, device)
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS contacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS contact_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS contact_group_members (
+                group_id INTEGER NOT NULL,
+                contact_id INTEGER NOT NULL,
+                PRIMARY KEY (group_id, contact_id)
+            )
+        """)
     logger.info("Database initialized (WAL enabled).")
 
 
@@ -668,6 +690,120 @@ def save_category_rule(settings: Settings, data: dict, rule_id: int | None = Non
 def delete_category_rule(settings: Settings, rule_id: int) -> bool:
     with connect(settings) as conn:
         return conn.execute("DELETE FROM category_rules WHERE id = ?", (rule_id,)).rowcount > 0
+
+
+# ---------------------------------------------------------------- contacts and groups
+
+
+def _contact_row(row: sqlite3.Row) -> dict:
+    return {"id": row["id"], "name": row["name"], "email": row["email"]}
+
+
+def _contact_group_row(row: sqlite3.Row, member_count: int | None = None, members: list[dict] | None = None) -> dict:
+    item = {"id": row["id"], "name": row["name"], "created_at": row["created_at"]}
+    if member_count is not None:
+        item["member_count"] = member_count
+    if members is not None:
+        item["members"] = members
+    return item
+
+
+def list_contacts(settings: Settings) -> list[dict]:
+    with connect(settings) as conn:
+        rows = conn.execute("SELECT id, name, email FROM contacts ORDER BY name COLLATE NOCASE, id").fetchall()
+    return [_contact_row(row) for row in rows]
+
+
+def get_contact(settings: Settings, contact_id: int) -> dict | None:
+    with connect(settings) as conn:
+        row = conn.execute("SELECT id, name, email FROM contacts WHERE id = ?", (contact_id,)).fetchone()
+    return _contact_row(row) if row else None
+
+
+def save_contact(settings: Settings, data: dict, contact_id: int | None = None) -> int:
+    values = (data["name"], data["email"])
+    with connect(settings) as conn:
+        if contact_id is None:
+            cursor = conn.execute(
+                "INSERT INTO contacts (name, email, created_at) VALUES (?, ?, ?)",
+                (*values, _utc_text()),
+            )
+            return cursor.lastrowid
+        conn.execute("UPDATE contacts SET name = ?, email = ? WHERE id = ?", (*values, contact_id))
+        return contact_id
+
+
+def delete_contact(settings: Settings, contact_id: int) -> bool:
+    with connect(settings) as conn:
+        conn.execute("DELETE FROM contact_group_members WHERE contact_id = ?", (contact_id,))
+        return conn.execute("DELETE FROM contacts WHERE id = ?", (contact_id,)).rowcount > 0
+
+
+def list_contact_groups(settings: Settings) -> list[dict]:
+    with connect(settings) as conn:
+        rows = conn.execute("SELECT id, name, created_at FROM contact_groups ORDER BY name COLLATE NOCASE, id").fetchall()
+        counts = conn.execute(
+            "SELECT group_id, COUNT(*) AS n FROM contact_group_members GROUP BY group_id"
+        ).fetchall()
+    by_id = {row["group_id"]: row["n"] for row in counts}
+    return [_contact_group_row(row, member_count=by_id.get(row["id"], 0)) for row in rows]
+
+
+def get_contact_group(settings: Settings, group_id: int) -> dict | None:
+    with connect(settings) as conn:
+        row = conn.execute("SELECT id, name, created_at FROM contact_groups WHERE id = ?", (group_id,)).fetchone()
+        if row is None:
+            return None
+        member_rows = conn.execute(
+            "SELECT c.id, c.name, c.email FROM contacts c "
+            "JOIN contact_group_members m ON m.contact_id = c.id "
+            "WHERE m.group_id = ? ORDER BY c.name COLLATE NOCASE, c.id",
+            (group_id,),
+        ).fetchall()
+    return _contact_group_row(row, members=[_contact_row(m) for m in member_rows])
+
+
+def contacts_in_group(settings: Settings, group_id: int) -> list[dict]:
+    with connect(settings) as conn:
+        rows = conn.execute(
+            "SELECT c.id, c.name, c.email FROM contacts c "
+            "JOIN contact_group_members m ON m.contact_id = c.id "
+            "WHERE m.group_id = ? ORDER BY c.id",
+            (group_id,),
+        ).fetchall()
+    return [_contact_row(row) for row in rows]
+
+
+def save_contact_group(settings: Settings, data: dict, group_id: int | None = None) -> int:
+    with connect(settings) as conn:
+        if group_id is None:
+            cursor = conn.execute(
+                "INSERT INTO contact_groups (name, created_at) VALUES (?, ?)",
+                (data["name"], _utc_text()),
+            )
+            group_id = cursor.lastrowid
+        else:
+            conn.execute("UPDATE contact_groups SET name = ? WHERE id = ?", (data["name"], group_id))
+        conn.execute("DELETE FROM contact_group_members WHERE group_id = ?", (group_id,))
+        conn.executemany(
+            "INSERT OR IGNORE INTO contact_group_members (group_id, contact_id) VALUES (?, ?)",
+            [(group_id, cid) for cid in data.get("member_ids", [])],
+        )
+        return group_id
+
+
+def delete_contact_group(settings: Settings, group_id: int) -> bool:
+    with connect(settings) as conn:
+        conn.execute("DELETE FROM contact_group_members WHERE group_id = ?", (group_id,))
+        try:
+            conn.execute("UPDATE rules SET email_to_group_id = NULL WHERE email_to_group_id = ?", (group_id,))
+            conn.execute("UPDATE rules SET email_cc_group_id = NULL WHERE email_cc_group_id = ?", (group_id,))
+            conn.execute("UPDATE rules SET email_bcc_group_id = NULL WHERE email_bcc_group_id = ?", (group_id,))
+        except sqlite3.OperationalError:
+            # Rules table predates the email-group columns (schema migration runs at startup; a
+            # direct helper call after init_db always has the columns).
+            pass
+        return conn.execute("DELETE FROM contact_groups WHERE id = ?", (group_id,)).rowcount > 0
 
 
 # ---------------------------------------------------------------- phone watch rules

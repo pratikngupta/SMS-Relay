@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, EmailStr, Field, Tag, field_validator, model_validator
 from starlette.staticfiles import StaticFiles
 
 from app import access, database as db
@@ -1341,6 +1341,86 @@ def test_builtin_email(_: DashboardUser):
     if not success:
         return JSONResponse(status_code=400, content={"success": False, "message": message})
     return {"success": True, "message": message}
+
+
+# ──────────────────────────────────────────────────────────────── dashboard: contacts & groups
+
+class ContactIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    email: EmailStr
+
+
+class GroupIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    member_ids: list[int] = Field(default_factory=list, max_length=200)
+
+
+def _validate_member_ids(member_ids: list[int]) -> None:
+    missing = [cid for cid in member_ids if not db.get_contact(settings, cid)]
+    if missing:
+        raise HTTPException(status_code=422, detail=f"Unknown contacts: {', '.join(str(cid) for cid in missing)}")
+
+
+@app.get("/dashboard/api/contacts")
+def get_contacts(_: DashboardUser):
+    return db.list_contacts(settings)
+
+
+@app.post("/dashboard/api/contacts", status_code=201)
+def create_contact(data: ContactIn, identity: DashboardUser):
+    contact_id = db.save_contact(settings, {"name": data.name, "email": str(data.email)})
+    db.record_log(settings, "INFO", "Contact added", f"Contact \"{data.name}\" added by {actor(identity)}")
+    return db.get_contact(settings, contact_id)
+
+
+@app.delete("/dashboard/api/contacts/{contact_id}")
+def remove_contact(contact_id: int, identity: DashboardUser):
+    existing = db.get_contact(settings, contact_id)
+    if not existing or not db.delete_contact(settings, contact_id):
+        raise HTTPException(status_code=404, detail="Contact not found")
+    db.record_log(settings, "INFO", "Contact removed", f"Contact \"{existing['name']}\" removed by {actor(identity)}")
+    return {"ok": True}
+
+
+@app.get("/dashboard/api/contact-groups")
+def get_contact_groups(_: DashboardUser):
+    return db.list_contact_groups(settings)
+
+
+@app.get("/dashboard/api/contact-groups/{group_id}")
+def get_contact_group(group_id: int, _: DashboardUser):
+    group = db.get_contact_group(settings, group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Contact group not found")
+    return group
+
+
+@app.post("/dashboard/api/contact-groups", status_code=201)
+def create_contact_group(data: GroupIn, identity: DashboardUser):
+    _validate_member_ids(data.member_ids)
+    group_id = db.save_contact_group(settings, {"name": data.name, "member_ids": data.member_ids})
+    db.record_log(settings, "INFO", "Contact group added", f"Group \"{data.name}\" ({len(data.member_ids)} members) added by {actor(identity)}")
+    return db.get_contact_group(settings, group_id)
+
+
+@app.put("/dashboard/api/contact-groups/{group_id}")
+def update_contact_group(group_id: int, data: GroupIn, identity: DashboardUser):
+    existing = db.get_contact_group(settings, group_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Contact group not found")
+    _validate_member_ids(data.member_ids)
+    db.save_contact_group(settings, {"name": data.name, "member_ids": data.member_ids}, group_id)
+    db.record_log(settings, "INFO", "Contact group updated", f"Group \"{data.name}\" updated by {actor(identity)}")
+    return db.get_contact_group(settings, group_id)
+
+
+@app.delete("/dashboard/api/contact-groups/{group_id}")
+def remove_contact_group(group_id: int, identity: DashboardUser):
+    existing = db.get_contact_group(settings, group_id)
+    if not existing or not db.delete_contact_group(settings, group_id):
+        raise HTTPException(status_code=404, detail="Contact group not found")
+    db.record_log(settings, "INFO", "Contact group removed", f"Group \"{existing['name']}\" removed by {actor(identity)}")
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- dashboard: rules
