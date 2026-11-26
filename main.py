@@ -319,7 +319,8 @@ def _local_host_allowlist() -> set[str]:
         try:
             for family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(host, None):
                 if family in (socket.AF_INET, socket.AF_INET6):
-                    names.add(sockaddr[0].strip("[]"))
+                    host_part = sockaddr[0] if isinstance(sockaddr[0], str) else str(sockaddr[0])
+                    names.add(host_part.strip("[]"))
         except OSError:
             pass
     return names
@@ -520,7 +521,7 @@ def actor(identity: Identity) -> str:
 
 
 # Category keys are defined in app/categorize.py; the Literal keeps the API and the UI in sync.
-CategoryKey = Literal["important", "bank", "spam", "low", "other"]
+CategoryKey = Literal["important-otp", "important-bank", "spam", "low", "other"]
 
 
 # ---------------------------------------------------------------- ingestion payloads
@@ -690,6 +691,8 @@ def receive_sms(payload: IngestPayload, request: Request, background_tasks: Back
     logger.info("Received SMS #%s from %s%s via IP %s (Ray: %s)", record_id, payload.sender, origin_desc, client_ip, cf_ray)
 
     message = db.get_message(settings, record_id)
+    if message is None:
+        raise RuntimeError(f"Message #{record_id} could not be re-read after insert")
     broker.publish("message", serialize_message({**message, "deliveries": []}))
     # Forward after responding so slow SMTP/webhooks never make the phone time out and retry (duplicating the SMS)
     background_tasks.add_task(dispatch_message, settings, message)
@@ -863,8 +866,11 @@ def bulk_messages(payload: BulkMessageAction, identity: DashboardUser):
         capped = f" (capped at {MAX_BULK_DELETE_ROWS}; the rest remain)" if payload.sender and count >= MAX_BULK_DELETE_ROWS else ""
         db.record_log(settings, "INFO", "Messages deleted", f"Deleted {target} ({count} total){capped} by {actor(identity)}")
     elif payload.action == "category":
-        count = db.update_messages(settings, "category", payload.ids or None, payload.sender, payload.all, category=payload.category)
-        db.record_log(settings, "INFO", "Messages re-sorted", f"{count} message(s) set to {CATEGORY_LABELS[payload.category]} by {actor(identity)}")
+        category = payload.category
+        if category is None:
+            raise HTTPException(status_code=400, detail="Pick a category to sort these messages into")
+        count = db.update_messages(settings, "category", payload.ids or None, payload.sender, payload.all, category=category)
+        db.record_log(settings, "INFO", "Messages re-sorted", f"{count} message(s) set to {CATEGORY_LABELS[category]} by {actor(identity)}")
     else:
         count = db.update_messages(settings, payload.action, payload.ids or None, payload.sender, payload.all)
     broker.publish("messages_changed", {"action": payload.action, "count": count})
@@ -925,12 +931,16 @@ class CategoryPayload(BaseModel):
 @app.post("/dashboard/api/messages/{message_id}/category")
 def set_message_category(message_id: int, payload: CategoryPayload, identity: DashboardUser):
     """Set a category by hand. A hand-set category is never overwritten by a rule or the auto-sorter."""
-    if not db.get_message(settings, message_id):
+    message = db.get_message(settings, message_id)
+    if not message:
         raise HTTPException(status_code=404, detail="Message not found")
     db.update_messages(settings, "category", [message_id], category=payload.category)
     db.record_log(settings, "INFO", "Message re-sorted", f"Message #{message_id} set to {CATEGORY_LABELS[payload.category]} by {actor(identity)}")
     broker.publish("category_changed", {"message_id": message_id, "category": payload.category})
-    return serialize_message(db.get_message(settings, message_id))
+    stored = db.get_message(settings, message_id)
+    if stored is None:
+        raise RuntimeError(f"Message #{message_id} could not be re-read after update")
+    return serialize_message(stored)
 
 
 class CategoryRuleIn(BaseModel):

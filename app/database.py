@@ -28,6 +28,15 @@ def connect(settings: Settings) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _parse_json(raw: str, context: str):
+    """Parse a JSON column; raise a clear error rather than an opaque JSONDecodeError if the
+    stored row is corrupt. Own schema, so a failure here means disk corruption, not bad user input."""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"Unparseable JSON in {context}: {error}") from error
+
+
 def _lastrowid(cursor: sqlite3.Cursor) -> int:
     """The row id an INSERT produced; sqlite3 types it as `int | None`."""
     row_id = cursor.lastrowid
@@ -81,6 +90,27 @@ def init_db(settings: Settings) -> None:
                  for row in conn.execute("SELECT id, sender, message FROM messages").fetchall()],
             )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_messages_category ON messages(category)")
+
+        # One-time key migration: Important was split into important-otp / important-bank and
+        # the old bank bucket was folded into important-bank. Old rows with the pre-split keys
+        # are remapped (manual choices are kept, just moved to their new key), then every
+        # auto-sorted row is re-classified with the new patterns so stale matches don't linger.
+        old_keys = conn.execute(
+            "SELECT DISTINCT category FROM messages WHERE category IN ('important', 'bank')"
+        ).fetchall()
+        if old_keys:
+            conn.execute(
+                "UPDATE messages SET category = CASE WHEN category = 'important' THEN 'important-otp' "
+                "WHEN category = 'bank' THEN 'important-bank' END "
+                "WHERE category IN ('important', 'bank')"
+            )
+            for row in conn.execute(
+                "SELECT id, sender, message FROM messages WHERE category_source = 'auto'"
+            ).fetchall():
+                conn.execute(
+                    "UPDATE messages SET category = ? WHERE id = ?",
+                    (classify(row["sender"], row["message"], extract_otp(row["message"])), row["id"]),
+                )
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS settings (
@@ -536,7 +566,7 @@ def list_devices(settings: Settings) -> list[dict]:
     devices = []
     for row in rows:
         item = dict(row)
-        item["payload"] = json.loads(item["payload"])
+        item["payload"] = _parse_json(item["payload"], f"devices.payload ({item['name']})")
         devices.append(item)
     return devices
 
@@ -569,7 +599,7 @@ def device_history(settings: Settings, name: str, hours: int) -> list[dict]:
 
 def _channel_row(row: sqlite3.Row) -> dict:
     item = dict(row)
-    item["config"] = json.loads(item["config"])
+    item["config"] = _parse_json(item["config"], "channels.config")
     for key in ("enabled", "is_default", "alerts"):
         item[key] = bool(item[key])
     return item
@@ -611,17 +641,17 @@ def delete_channel(settings: Settings, channel_id: int) -> bool:
         cursor = conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
         # Drop the channel from any rule that referenced it
         for row in conn.execute("SELECT id, channel_ids FROM rules").fetchall():
-            ids = [c for c in json.loads(row["channel_ids"]) if c != str(channel_id)]
+            ids = [c for c in _parse_json(row["channel_ids"], "rules.channel_ids") if c != str(channel_id)]
             conn.execute("UPDATE rules SET channel_ids = ? WHERE id = ?", (json.dumps(ids), row["id"]))
         for row in conn.execute("SELECT id, channels FROM watch_rules").fetchall():
-            ids = [c for c in json.loads(row["channels"]) if c != str(channel_id)]
+            ids = [c for c in _parse_json(row["channels"], "watch_rules.channels") if c != str(channel_id)]
             conn.execute("UPDATE watch_rules SET channels = ? WHERE id = ?", (json.dumps(ids), row["id"]))
         return cursor.rowcount > 0
 
 
 def _rule_row(row: sqlite3.Row) -> dict:
     item = dict(row)
-    item["channel_ids"] = json.loads(item["channel_ids"])
+    item["channel_ids"] = _parse_json(item["channel_ids"], "rules.channel_ids")
     item["enabled"] = bool(item["enabled"])
     item["otp_only"] = bool(item["otp_only"])
     return item
@@ -822,7 +852,7 @@ def delete_contact_group(settings: Settings, group_id: int) -> bool:
 
 def _watch_row(row: sqlite3.Row) -> dict:
     item = dict(row)
-    item["channels"] = json.loads(item["channels"])
+    item["channels"] = _parse_json(item["channels"], "watch_rules.channels")
     item["enabled"] = bool(item["enabled"])
     item["require_not_charging"] = bool(item["require_not_charging"])
     item["notify_recovery"] = bool(item["notify_recovery"])
