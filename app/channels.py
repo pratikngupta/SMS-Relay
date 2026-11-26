@@ -125,7 +125,7 @@ def masked_config(channel_type: str, config: dict) -> dict:
 
 # ---------------------------------------------------------------- senders
 
-def _ip_is_blocked(addr: ipaddress._BaseAddress, allow_lan: bool) -> bool:
+def _ip_is_blocked(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, allow_lan: bool) -> bool:
     # Loopback, link-local (incl. 169.254.169.254 cloud metadata), unspecified, multicast and
     # reserved ranges are never valid notification targets, in any mode.
     if addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast or addr.is_reserved:
@@ -173,11 +173,15 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, pinned_ip: str, port: int, sni_host: str, timeout: float, context: ssl.SSLContext):
         super().__init__(pinned_ip, port, timeout=timeout, context=context)
         self._sni_host = sni_host
+        # Private attrs of HTTPConnection, copied into our own for pyright's benefit and so
+        # connect() never touches an attribute it cannot see.
+        self._source_address = self.source_address  # type: ignore[attr-defined]
+        self._tls_context = context
 
     def connect(self):
         # TCP to the pinned IP; SNI/Host remain the validated hostname.
-        sock = socket.create_connection((self.host, self.port), self.timeout, self.source_address)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self._sni_host)
+        sock = socket.create_connection((self.host, self.port), self.timeout, self._source_address)
+        self.sock = self._tls_context.wrap_socket(sock, server_hostname=self._sni_host)
 
 
 def _http(url: str, data: bytes, headers: dict[str, str], settings: Settings) -> None:
@@ -242,15 +246,29 @@ def _header_safe(value: str, max_length: int = 150) -> str:
     return " ".join(value.split())[:max_length]
 
 
-def send_email(settings: Settings, recipients_text: str, n: Notification) -> None:
+def _address_list(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [a.strip() for a in value.replace("\n", ",").replace(";", ",").split(",") if a.strip()]
+
+
+def send_email(settings: Settings, recipients_text: str, n: Notification, cc: str | None = None, bcc: str | None = None) -> None:
     if not settings.smtp_host:
         raise RuntimeError("SMTP host is not configured in Settings")
-    recipients = [a.strip() for a in recipients_text.replace("\n", ",").replace(";", ",").split(",") if a.strip()]
+    recipients = _address_list(recipients_text)
     if not recipients:
         raise RuntimeError("No email recipients configured")
+    # A recipient that appears in both To and Cc/Bcc, or in both Cc and Bcc, would get the
+    # message twice — drop those duplicates (To wins, then Cc, then Bcc).
+    cc_list = [a for a in _address_list(cc) if a not in recipients]
+    bcc_list = [a for a in _address_list(bcc) if a not in recipients and a not in cc_list]
     email = EmailMessage()
     email["From"] = settings.smtp_from or settings.smtp_username or "sms-relay@localhost"
     email["To"] = ", ".join(recipients)
+    if cc_list:
+        email["Cc"] = ", ".join(cc_list)
+    if bcc_list:
+        email["Bcc"] = ", ".join(bcc_list)
     email["Subject"] = _header_safe(n.title)
     parts = []
     if n.device:
@@ -344,7 +362,7 @@ def send(settings: Settings, channel_type: str, config: dict, n: Notification) -
     """Deliver a notification. Returns (ok, error message)."""
     try:
         if channel_type == "email":
-            send_email(settings, config.get("to", ""), n)
+            send_email(settings, config.get("to", ""), n, cc=config.get("cc"), bcc=config.get("bcc"))
         else:
             _SENDERS[channel_type](settings, config, n)
         return True, None

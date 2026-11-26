@@ -1435,6 +1435,9 @@ class RuleIn(BaseModel):
     otp_only: bool = False
     action: Literal["forward", "drop"] = "forward"
     channel_ids: list[str] = Field(default_factory=list, max_length=20)
+    email_to_group_id: int | None = None
+    email_cc_group_id: int | None = None
+    email_bcc_group_id: int | None = None
 
     @field_validator("match_sender", "match_body", "match_device")
     @classmethod
@@ -1448,6 +1451,17 @@ class RuleIn(BaseModel):
         if value and value not in CATEGORY_KEYS:
             raise ValueError(f"Unknown category {value}")
         return value
+
+    @model_validator(mode="after")
+    def check_email_groups(self):
+        # The model layer can't know about the database, so the referenced groups are checked
+        # here against the live store — a stale id would otherwise send to nothing forever.
+        from app import database as _db
+        missing = [g for g in (self.email_to_group_id, self.email_cc_group_id, self.email_bcc_group_id)
+                   if g is not None and not _db.get_contact_group(settings, g)]
+        if missing:
+            raise ValueError(f"Unknown contact group(s): {', '.join(str(g) for g in missing)}")
+        return self
 
 
 class ReorderPayload(BaseModel):
@@ -1509,7 +1523,7 @@ def preview_rules(payload: PreviewPayload, _: DashboardUser):
     return {
         **decision,
         "channels": [names.get(c, c) for c in decision["channel_ids"]],
-        "category_label": CATEGORY_LABELS.get(decision.get("category"), "Unsorted"),
+        "category_label": CATEGORY_LABELS.get(decision.get("category") or "", "Unsorted"),
     }
 
 

@@ -103,10 +103,10 @@ def describe_rule(rule: dict, settings: Settings | None = None, channels: list[d
     return f"When {condition} on {phone}, tell {target}."
 
 
-def current_value(rule: dict, device: dict | None) -> tuple[float | None, bool]:
-    """(current value, tripped now) using the phone's latest heartbeat."""
+def current_value(rule: dict, device: dict | None) -> tuple[bool, float | None]:
+    """(tripped, current value) using the phone's latest heartbeat."""
     if not device:
-        return None, False
+        return False, None
     return evaluate(rule, device)
 
 

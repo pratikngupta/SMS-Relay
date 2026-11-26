@@ -28,6 +28,14 @@ def connect(settings: Settings) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _lastrowid(cursor: sqlite3.Cursor) -> int:
+    """The row id an INSERT produced; sqlite3 types it as `int | None`."""
+    row_id = cursor.lastrowid
+    if row_id is None:
+        raise RuntimeError("INSERT did not return a row id")
+    return row_id
+
+
 def _utc_text(ts: float | None = None) -> str:
     return datetime.fromtimestamp(ts or time.time(), timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -150,6 +158,9 @@ def init_db(settings: Settings) -> None:
         rule_columns = {row["name"] for row in conn.execute("PRAGMA table_info(rules)").fetchall()}
         if "match_category" not in rule_columns:
             conn.execute("ALTER TABLE rules ADD COLUMN match_category TEXT NOT NULL DEFAULT '';")
+        for column in ("email_to_group_id", "email_cc_group_id", "email_bcc_group_id"):
+            if column not in rule_columns:
+                conn.execute(f"ALTER TABLE rules ADD COLUMN {column} INTEGER;")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS deliveries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -248,7 +259,7 @@ def insert_message(
             "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
             (sender, message, timestamp, _utc_text(now), now, client_ip, device_name, category, category_source),
         )
-        return cursor.lastrowid
+        return _lastrowid(cursor)
 
 
 def _message_filters(
@@ -587,7 +598,7 @@ def save_channel(settings: Settings, data: dict, channel_id: int | None = None) 
                 "INSERT INTO channels (name, type, config, enabled, is_default, alerts, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (*values, _utc_text()),
             )
-            return cursor.lastrowid
+            return _lastrowid(cursor)
         conn.execute(
             "UPDATE channels SET name = ?, type = ?, config = ?, enabled = ?, is_default = ?, alerts = ? WHERE id = ?",
             (*values, channel_id),
@@ -626,19 +637,20 @@ def save_rule(settings: Settings, data: dict, rule_id: int | None = None) -> int
     values = (
         data["name"], int(data["enabled"]), data["match_sender"], data["match_body"], data["match_device"],
         int(data["otp_only"]), data["action"], json.dumps(data["channel_ids"]), data.get("match_category", ""),
+        data.get("email_to_group_id"), data.get("email_cc_group_id"), data.get("email_bcc_group_id"),
     )
     with connect(settings) as conn:
         if rule_id is None:
             position = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM rules").fetchone()[0]
             cursor = conn.execute(
-                "INSERT INTO rules (name, enabled, match_sender, match_body, match_device, otp_only, action, channel_ids, match_category, position) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO rules (name, enabled, match_sender, match_body, match_device, otp_only, action, channel_ids, match_category, email_to_group_id, email_cc_group_id, email_bcc_group_id, position) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, position),
             )
-            return cursor.lastrowid
+            return _lastrowid(cursor)
         conn.execute(
             "UPDATE rules SET name = ?, enabled = ?, match_sender = ?, match_body = ?, match_device = ?, otp_only = ?, "
-            "action = ?, channel_ids = ?, match_category = ? WHERE id = ?",
+            "action = ?, channel_ids = ?, match_category = ?, email_to_group_id = ?, email_cc_group_id = ?, email_bcc_group_id = ? WHERE id = ?",
             (*values, rule_id),
         )
         return rule_id
@@ -679,7 +691,7 @@ def save_category_rule(settings: Settings, data: dict, rule_id: int | None = Non
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (*values, position, _utc_text()),
             )
-            return cursor.lastrowid
+            return _lastrowid(cursor)
         conn.execute(
             "UPDATE category_rules SET name = ?, enabled = ?, match_sender = ?, match_body = ?, category = ? WHERE id = ?",
             (*values, rule_id),
@@ -728,7 +740,7 @@ def save_contact(settings: Settings, data: dict, contact_id: int | None = None) 
                 "INSERT INTO contacts (name, email, created_at) VALUES (?, ?, ?)",
                 (*values, _utc_text()),
             )
-            return cursor.lastrowid
+            return _lastrowid(cursor)
         conn.execute("UPDATE contacts SET name = ?, email = ? WHERE id = ?", (*values, contact_id))
         return contact_id
 
@@ -781,7 +793,7 @@ def save_contact_group(settings: Settings, data: dict, group_id: int | None = No
                 "INSERT INTO contact_groups (name, created_at) VALUES (?, ?)",
                 (data["name"], _utc_text()),
             )
-            group_id = cursor.lastrowid
+            group_id = _lastrowid(cursor)
         else:
             conn.execute("UPDATE contact_groups SET name = ? WHERE id = ?", (data["name"], group_id))
         conn.execute("DELETE FROM contact_group_members WHERE group_id = ?", (group_id,))
@@ -849,7 +861,7 @@ def save_watch_rule(settings: Settings, data: dict, rule_id: int | None = None) 
                 "repeat_minutes, notify_recovery, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, _utc_text()),
             )
-            return cursor.lastrowid
+            return _lastrowid(cursor)
         conn.execute(
             "UPDATE watch_rules SET name = ?, device = ?, metric = ?, operator = ?, threshold = ?, require_not_charging = ?, "
             "channels = ?, repeat_minutes = ?, notify_recovery = ?, enabled = ? WHERE id = ?",

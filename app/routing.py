@@ -7,7 +7,7 @@ import sys
 from . import channels as channel_senders
 from .config import Settings
 from .categorize import classify
-from .database import list_channels, list_category_rules, list_rules, record_delivery, record_log
+from .database import get_contact_group, list_channels, list_category_rules, list_rules, record_delivery, record_log
 from .events import broker
 from .otp import extract_otp
 
@@ -156,6 +156,39 @@ def resolve_channels(settings: Settings, channel_ids: list[str], channels: list[
     return [by_id[str(cid)] for cid in channel_ids if str(cid) in by_id]
 
 
+def email_channel_with_groups(settings: Settings, channel: dict, rule: dict | None) -> dict:
+    """Resolve a firing rule's email-role group ids into the channel config.
+
+    Only applies to email channels and only when the rule names a group — every other case
+    leaves the channel config (and its configured To) untouched. Any referenced group that no
+    longer exists is skipped silently rather than sending to a stale address list.
+    """
+    if not rule or channel.get("type") != "email":
+        return channel
+
+    merged = {**channel, "config": dict(channel["config"])}
+
+    def emails_for(role_key):
+        group_id = rule.get(role_key)
+        if not group_id:
+            return None
+        group = get_contact_group(settings, group_id)
+        if not group:
+            return None
+        emails = [m["email"] for m in group.get("members", [])]
+        return ", ".join(emails) if emails else None
+
+    to = emails_for("email_to_group_id")
+    if to:
+        merged["config"]["to"] = to
+    cc = emails_for("email_cc_group_id")
+    if cc:
+        merged["config"]["cc"] = cc
+    bcc = emails_for("email_bcc_group_id")
+    if bcc:
+        merged["config"]["bcc"] = bcc
+    return merged
+
 def send_to_channel(settings: Settings, channel: dict, notification: channel_senders.Notification) -> tuple[bool, str | None]:
     return channel_senders.send(settings, channel["type"], channel["config"], notification)
 
@@ -177,7 +210,11 @@ def dispatch_message(settings: Settings, message: dict) -> None:
         otp=decision["otp"],
         message_id=message["id"],
     )
+    full_rule = None
+    if decision["rule"]:
+        full_rule = next((r for r in list_rules(settings) if r["id"] == decision["rule"]["id"]), None)
     for channel in resolve_channels(settings, list(dict.fromkeys(decision["channel_ids"]))):
+        channel = email_channel_with_groups(settings, channel, full_rule)
         ok, error = send_to_channel(settings, channel, notification)
         created_at = record_delivery(settings, message["id"], channel["name"], ok, error)
         level = "INFO" if ok else "ERROR"
