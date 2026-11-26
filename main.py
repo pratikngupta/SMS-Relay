@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Discriminator, EmailStr, Field, Tag,
 from starlette.staticfiles import StaticFiles
 
 from app import access, database as db
-from app.categorize import CATEGORY_KEYS, CATEGORY_LABELS, classify
+from app.categorize import CATEGORY_KEYS, CATEGORY_LABELS, classify, learned_match_body
 from app.channels import CHANNEL_TYPES, Notification, masked_config, secret_keys, validate_config
 from app.config import Settings, SettingsUpdate, get_api_tokens, load_persisted_settings, public_settings, save_settings
 from app.email_forwarder import send_test_email
@@ -934,8 +934,28 @@ def set_message_category(message_id: int, payload: CategoryPayload, identity: Da
     message = db.get_message(settings, message_id)
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
+    sender, body = message["sender"], message["message"]
+    # Baseline before the manual override: what the rules/patterns would have said.
+    auto_category, _ = categorize(settings, sender, body, extract_otp(body), stored=None)
     db.update_messages(settings, "category", [message_id], category=payload.category)
     db.record_log(settings, "INFO", "Message re-sorted", f"Message #{message_id} set to {CATEGORY_LABELS[payload.category]} by {actor(identity)}")
+
+    if payload.category != auto_category:
+        # The owner corrected the auto-sorter — learn a rule so the same mistake stops happening.
+        phrase = learned_match_body(body)
+        existing = db.list_category_rules(settings)
+        if not any(r["match_sender"] == sender and r["match_body"] == phrase and r["category"] == payload.category
+                   for r in existing):
+            db.save_category_rule(settings, {
+                "name": f"Learned: {sender}",
+                "enabled": True,
+                "match_sender": sender,
+                "match_body": phrase,
+                "category": payload.category,
+            })
+            db.record_log(settings, "INFO", "Sorting rule learned",
+                          f"“Learned: {sender}” → {CATEGORY_LABELS[payload.category]} by {actor(identity)}")
+
     broker.publish("category_changed", {"message_id": message_id, "category": payload.category})
     stored = db.get_message(settings, message_id)
     if stored is None:
