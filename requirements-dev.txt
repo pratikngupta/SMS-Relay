@@ -1,0 +1,4 @@
+# Dev-only dependencies (pytest suite). Production image does not install these.
+# Install with: pip install -r requirements.txt -r requirements-dev.txt
+pytest==9.2.0
+httpx==0.29.0
