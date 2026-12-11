@@ -16,3 +16,6 @@ __pycache__/
 Thumbs.db
 # Local scratch notes (may contain real tokens)
 .txt
+
+# superpowers execution scratch (SDD ledgers, briefs, review packages)
+.superpowers/
