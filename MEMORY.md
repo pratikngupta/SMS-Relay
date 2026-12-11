@@ -6,6 +6,13 @@ each section. Format: **lesson**, then *why / context* (date, project).
 
 ## Testing & verification
 
+- **The backend has a pytest suite; keep its workspace-isolation pattern intact.** *`tests/conftest.py`
+  sets up isolation at import time (module level, not a fixture): it copies `main.py app static` into
+  a temp workspace, gives each test a fresh temp DB, and blocks outbound sockets, so the suite never
+  touches the real directory or live services. Run `.venv/bin/python -m pytest tests/ -q` (deps in
+  `requirements-dev.txt`). Building it exposed that `docs/database_schema.md` still documented the
+  pre-split `important`/`bank` category keys — corrected to `important-otp`/`important-bank`.*
+  (2026-12, sms-relay)
 - **Test in an isolated copy, never in the working directory, when the app has side effects.**
   *A local settings file held real SMTP credentials; ingesting a test SMS in place would have
   emailed a real inbox. Copy code to a temp dir; copy databases via the SQLite backup API from

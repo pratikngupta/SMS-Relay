@@ -101,7 +101,6 @@ live SMS arrival, two-phone switcher, tunnel sign-in, rule/channel/settings edit
 
 ## Known issues / limitations
 
-- **No automated tests.** Highest-priority gap.
 - Watch alerts were only exercised against the failure path (a webhook pointed at a closed local
   port) — real Telegram/ntfy/email delivery of a watch alert is unverified, same as the other
   channels.
@@ -123,12 +122,9 @@ live SMS arrival, two-phone switcher, tunnel sign-in, rule/channel/settings edit
 
 ## Next steps (in order)
 
-1. **Add a pytest suite** (`tests/`), using FastAPI `TestClient` (needs `httpx`) with a temp DB:
-   ingestion contract (from `docs/companion_app_protocol.md`), auth matrix (`docs/security.md`),
-   routing (`app/routing.py`), OTP extraction cases, migrations from a v1 DB, retention.
-2. Verify the "Not verified" table above on the real deployment.
-3. Optional trusted-proxy setting: only honor forwarding headers from loopback / configured IPs.
-4. Consider: per-rule quiet hours, digest emails, message pinning, multi-select bulk actions.
+1. Verify the "Not verified" table above on the real deployment.
+2. Optional trusted-proxy setting: only honor forwarding headers from loopback / configured IPs.
+3. Consider: per-rule quiet hours, digest emails, message pinning, multi-select bulk actions.
 
 ## Useful context
 
@@ -136,3 +132,6 @@ live SMS arrival, two-phone switcher, tunnel sign-in, rule/channel/settings edit
   `http://10.0.0.228:8000`. Owner plans to put the dashboard behind Cloudflare Access.
 - Companion app sends heartbeats to the **same** URL as SMS, every 4 hours, timestamps in **ms**.
 - The local `.sms-relay-settings.json` has real Gmail SMTP credentials: never run tests in place.
+- **Automated tests exist:** `tests/` (pytest, deps in `requirements-dev.txt`) — run
+  `.venv/bin/python -m pytest tests/ -q`. `tests/conftest.py` enforces the temp-workspace
+  isolation and network blocking above automatically, so the suite can't touch real data.

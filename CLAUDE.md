@@ -38,8 +38,13 @@ syntax newer than 3.12.
 
 ## Testing
 
-There is **no automated test suite** yet (see HANDOVER.md); the UI harness below is the only
-automated verification. Verify changes like this:
+The backend has a pytest suite in `tests/`; install its deps once with
+`pip install -r requirements-dev.txt`, then run `.venv/bin/python -m pytest tests/ -q`.
+`tests/conftest.py` copies the code into a throwaway workspace and blocks outbound sockets, so
+the suite never touches the real directory or live services — it pins the ingestion contract,
+auth matrix, routing, OTP/categorization, watch rules, migrations, retention, JWT verification,
+and CSV export/masking + the settings-PUT regression. The UI harness below remains the **only**
+frontend verification. Verify changes like this:
 
 1. **Never test against the real working directory.** `.sms-relay-settings.json` there holds
    real SMTP credentials and `sms_archive.db` is real data; ingesting a test SMS would send a

@@ -21,7 +21,7 @@ Timestamps: `*_ts` columns are UNIX seconds (REAL, UTC). `*_at` columns are disp
 | `client_ip` | TEXT | From `CF-Connecting-IP` / `X-Forwarded-For` / socket |
 | `device_name` | TEXT | From payload or `X-Device-Name` header; may be NULL |
 | `is_read` | INTEGER NOT NULL DEFAULT 0 | v2 migration sets **all existing rows to 1** |
-| `category` | TEXT NOT NULL DEFAULT 'other' | `important`, `bank`, `spam`, `low`, `other` — keys defined in `app/categorize.py:CATEGORY_KEYS` |
+| `category` | TEXT NOT NULL DEFAULT 'other' | `important-otp`, `important-bank`, `spam`, `low`, `other` — keys defined in `app/categorize.py:CATEGORY_KEYS` |
 | `category_source` | TEXT NOT NULL DEFAULT 'auto' | `auto` (built-in patterns), `rule` (a `category_rules` row), `manual` (set in the dashboard) |
 
 Indexes: `idx_messages_sender(sender)`, `idx_messages_received_ts(received_ts)`, `idx_messages_category(category)`.
