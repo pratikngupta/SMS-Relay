@@ -260,7 +260,13 @@ class BodySizeLimitMiddleware:
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             content={"detail": f"Payload exceeds maximum allowed size of {limit} bytes."},
         )
-        await response({"type": "http"}, None, send)
+
+        async def _noop_receive():
+            # Sending a response never reads the request body, but the ASGI signature wants a
+            # callable receive; a valid empty message keeps the types honest without None.
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        await response({"type": "http"}, _noop_receive, send)
 
 
 app.add_middleware(BodySizeLimitMiddleware)
@@ -1413,6 +1419,15 @@ def create_contact(data: ContactIn, identity: DashboardUser):
     return db.get_contact(settings, contact_id)
 
 
+@app.put("/dashboard/api/contacts/{contact_id}")
+def update_contact(contact_id: int, data: ContactIn, identity: DashboardUser):
+    if not db.get_contact(settings, contact_id):
+        raise HTTPException(status_code=404, detail="Contact not found")
+    db.save_contact(settings, {"name": data.name, "email": str(data.email)}, contact_id)
+    db.record_log(settings, "INFO", "Contact updated", f"Contact \"{data.name}\" updated by {actor(identity)}")
+    return db.get_contact(settings, contact_id)
+
+
 @app.delete("/dashboard/api/contacts/{contact_id}")
 def remove_contact(contact_id: int, identity: DashboardUser):
     existing = db.get_contact(settings, contact_id)
@@ -1475,9 +1490,11 @@ class RuleIn(BaseModel):
     otp_only: bool = False
     action: Literal["forward", "drop"] = "forward"
     channel_ids: list[str] = Field(default_factory=list, max_length=20)
-    email_to_group_id: int | None = None
-    email_cc_group_id: int | None = None
-    email_bcc_group_id: int | None = None
+    # Each email role takes a list of group ids; dispatch unions the members. Duplicates in a
+    # payload are allowed — dedup happens when addresses are assembled.
+    email_to_group_ids: list[int] = Field(default_factory=list, max_length=50)
+    email_cc_group_ids: list[int] = Field(default_factory=list, max_length=50)
+    email_bcc_group_ids: list[int] = Field(default_factory=list, max_length=50)
 
     @field_validator("match_sender", "match_body", "match_device")
     @classmethod
@@ -1497,8 +1514,8 @@ class RuleIn(BaseModel):
         # The model layer can't know about the database, so the referenced groups are checked
         # here against the live store — a stale id would otherwise send to nothing forever.
         from app import database as _db
-        missing = [g for g in (self.email_to_group_id, self.email_cc_group_id, self.email_bcc_group_id)
-                   if g is not None and not _db.get_contact_group(settings, g)]
+        referenced = {*self.email_to_group_ids, *self.email_cc_group_ids, *self.email_bcc_group_ids}
+        missing = [g for g in sorted(referenced) if not _db.get_contact_group(settings, g)]
         if missing:
             raise ValueError(f"Unknown contact group(s): {', '.join(str(g) for g in missing)}")
         return self

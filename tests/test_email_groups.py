@@ -42,3 +42,53 @@ def test_deleting_a_group_clears_rule_references(client):
     assert rule["email_to_group_ids"] == []
     assert rule["email_cc_group_ids"] == []
     assert rule["email_bcc_group_ids"] == []
+
+
+def test_rule_saves_and_updates_group_lists(client):
+    gid, _ = _seed_group()
+    chan = _webhook_channel()
+    payload = {
+        "name": "bank", "enabled": True, "action": "forward",
+        "channel_ids": [str(chan)],
+        "email_to_group_ids": [gid],
+        "email_cc_group_ids": [gid, gid],  # duplicates allowed; dedup is dispatch's job
+        "email_bcc_group_ids": [],
+    }
+    r = client.post("/dashboard/api/rules", headers=CSRF, json=payload)
+    assert r.status_code == 201
+    rule_id = r.json()["id"]
+    assert r.json()["email_to_group_ids"] == [gid]
+    assert r.json()["email_cc_group_ids"] == [gid, gid]
+    assert r.json()["email_bcc_group_ids"] == []
+    payload["email_cc_group_ids"] = []
+    payload["email_bcc_group_ids"] = [gid]
+    r2 = client.put(f"/dashboard/api/rules/{rule_id}", headers=CSRF, json=payload)
+    assert r2.status_code == 200
+    assert r2.json()["email_to_group_ids"] == [gid]
+    assert r2.json()["email_cc_group_ids"] == []
+    assert r2.json()["email_bcc_group_ids"] == [gid]
+
+
+def test_rule_unknown_group_is_422(client):
+    chan = _webhook_channel()
+    r = client.post("/dashboard/api/rules", headers=CSRF, json={
+        "name": "x", "enabled": True, "action": "forward", "channel_ids": [str(chan)],
+        "email_cc_group_ids": [999],
+    })
+    assert r.status_code == 422
+    assert "999" in r.text
+
+
+def test_contact_put_updates(client):
+    r = client.post("/dashboard/api/contacts", headers=CSRF,
+                    json={"name": "Old", "email": "old@example.com"})
+    assert r.status_code == 201
+    cid = r.json()["id"]
+    r2 = client.put(f"/dashboard/api/contacts/{cid}", headers=CSRF,
+                    json={"name": "New", "email": "new@example.com"})
+    assert r2.status_code == 200
+    assert r2.json()["name"] == "New"
+    assert r2.json()["email"] == "new@example.com"
+    r3 = client.put("/dashboard/api/contacts/99999", headers=CSRF,
+                    json={"name": "X", "email": "x@example.com"})
+    assert r3.status_code == 404
