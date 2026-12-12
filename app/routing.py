@@ -157,11 +157,13 @@ def resolve_channels(settings: Settings, channel_ids: list[str], channels: list[
 
 
 def email_channel_with_groups(settings: Settings, channel: dict, rule: dict | None) -> dict:
-    """Resolve a firing rule's email-role group ids into the channel config.
+    """Resolve a firing rule's per-role email group lists into the channel config.
 
-    Only applies to email channels and only when the rule names a group — every other case
-    leaves the channel config (and its configured To) untouched. Any referenced group that no
-    longer exists is skipped silently rather than sending to a stale address list.
+    Only applies to email channels and only when the rule names groups for a role — every
+    other case leaves the channel config (and its configured To) untouched. Within a role the
+    groups' members are unioned in list order and deduped; any referenced group that no longer
+    exists is skipped silently rather than sending to a stale address list. Cross-role
+    duplicates are send_email's dedup job (To wins, then Cc, then Bcc).
     """
     if not rule or channel.get("type") != "email":
         return channel
@@ -169,24 +171,22 @@ def email_channel_with_groups(settings: Settings, channel: dict, rule: dict | No
     merged = {**channel, "config": dict(channel["config"])}
 
     def emails_for(role_key):
-        group_id = rule.get(role_key)
-        if not group_id:
-            return None
-        group = get_contact_group(settings, group_id)
-        if not group:
-            return None
-        emails = [m["email"] for m in group.get("members", [])]
+        emails: list[str] = []
+        for group_id in rule.get(role_key) or []:
+            group = get_contact_group(settings, group_id)
+            if not group:
+                continue
+            for member in group.get("members", []):
+                if member["email"] not in emails:
+                    emails.append(member["email"])
         return ", ".join(emails) if emails else None
 
-    to = emails_for("email_to_group_id")
-    if to:
-        merged["config"]["to"] = to
-    cc = emails_for("email_cc_group_id")
-    if cc:
-        merged["config"]["cc"] = cc
-    bcc = emails_for("email_bcc_group_id")
-    if bcc:
-        merged["config"]["bcc"] = bcc
+    for role_key, config_key in (("email_to_group_ids", "to"),
+                                 ("email_cc_group_ids", "cc"),
+                                 ("email_bcc_group_ids", "bcc")):
+        addresses = emails_for(role_key)
+        if addresses:
+            merged["config"][config_key] = addresses
     return merged
 
 def send_to_channel(settings: Settings, channel: dict, notification: channel_senders.Notification) -> tuple[bool, str | None]:

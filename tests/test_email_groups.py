@@ -5,7 +5,10 @@ Database-touching tests use the ``client`` fixture (fresh per-test DB pointed at
 ``_fresh_app``); tests that would deliver use the opt-in ``channel_recorder`` so no
 send reaches the network.
 """
+import json
+
 import main
+from app import channels, routing
 from app import database as db
 
 CSRF = {"x-sms-relay": "1"}
@@ -92,3 +95,98 @@ def test_contact_put_updates(client):
     r3 = client.put("/dashboard/api/contacts/99999", headers=CSRF,
                     json={"name": "X", "email": "x@example.com"})
     assert r3.status_code == 404
+
+
+def _email_channel(name="mail"):
+    return db.save_channel(main.settings, {
+        "name": name, "type": "email", "config": {"to": "base@example.com"},
+        "enabled": True, "is_default": False, "alerts": True,
+    })
+
+
+def _message(message_id=1):
+    return {"id": message_id, "sender": "+15551234567", "message": "hello there",
+            "device_name": None, "category": "other"}
+
+
+def _forward_rule(channel_id, **groups):
+    return db.save_rule(main.settings, {
+        "name": "all", "enabled": True, "match_sender": "", "match_body": "",
+        "match_device": "", "otp_only": False, "action": "forward",
+        "channel_ids": [str(channel_id)],
+        "email_to_group_ids": groups.get("to", []),
+        "email_cc_group_ids": groups.get("cc", []),
+        "email_bcc_group_ids": groups.get("bcc", []),
+    })
+
+
+def test_dispatch_unions_groups_per_role(client, channel_recorder):
+    g1, _ = _seed_group("One", ("a@x.com",))
+    g2, _ = _seed_group("Two", ("b@x.com", "a@x.com"))  # a@x.com also sits in g1
+    g3, _ = _seed_group("Three", ("c@x.com",))
+    chan = _email_channel()
+    _forward_rule(chan, to=[g1], cc=[g1, g2], bcc=[g3])
+    routing.dispatch_message(main.settings, _message())
+    rec = channel_recorder[0]
+    assert rec["to"] == "a@x.com"
+    assert rec["cc"] == "a@x.com, b@x.com"  # order preserved, deduped within the role
+    assert rec["bcc"] == "c@x.com"
+
+
+def test_rule_without_groups_leaves_channel_config(client, channel_recorder):
+    chan = _email_channel()
+    _forward_rule(chan)
+    routing.dispatch_message(main.settings, _message())
+    rec = channel_recorder[0]
+    assert rec["to"] == "base@example.com"
+    assert rec["cc"] is None
+    assert rec["bcc"] is None
+
+
+def test_stale_group_id_is_skipped(client, channel_recorder):
+    chan = _email_channel()
+    rule_id = _forward_rule(chan, cc=[])
+    # Force a reference to a group that no longer exists (hand-edited DB, deleted between
+    # validation and dispatch): delivery must still happen, minus the stale role.
+    with db.connect(main.settings) as conn:
+        conn.execute("UPDATE rules SET email_cc_group_ids = ? WHERE id = ?",
+                     (json.dumps([999]), rule_id))
+    routing.dispatch_message(main.settings, _message())
+    rec = channel_recorder[0]
+    assert rec["to"] == "base@example.com"
+    assert rec["cc"] is None
+
+
+def test_send_email_dedupes_across_roles(monkeypatch):
+    # Groups make cross-role duplicates likely; pin the existing send_email dedup:
+    # To wins, then Cc, then Bcc.
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            sent.append(("connect", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def starttls(self):
+            sent.append(("starttls",))
+
+        def login(self, user, password):
+            sent.append(("login", user))
+
+        def send_message(self, msg):
+            sent.append(("message", msg))
+
+    monkeypatch.setattr(channels.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(main.settings, "smtp_host", "smtp.example.com")
+    n = channels.Notification(title="t", body="b")
+    channels.send_email(main.settings, "a@x.com, shared@x.com", n,
+                        cc="shared@x.com, b@x.com", bcc="a@x.com, c@x.com")
+    msg = [item for item in sent if item[0] == "message"][0][1]
+    assert msg["To"] == "a@x.com, shared@x.com"
+    assert msg["Cc"] == "b@x.com"
+    assert msg["Bcc"] == "c@x.com"
