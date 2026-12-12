@@ -1170,6 +1170,8 @@ def create_watch_rule(data: WatchRuleIn, identity: DashboardUser):
     validate_watch_rule(data)
     rule_id = db.save_watch_rule(settings, data.model_dump())
     rule = db.get_watch_rule(settings, rule_id)
+    if rule is None:
+        raise RuntimeError(f"Watch alert #{rule_id} could not be re-read after insert")
     db.record_log(settings, "INFO", "Watch alert added", f"{describe_rule(rule, settings)} by {actor(identity)}")
     return watch_rule_view(rule)
 
@@ -1181,6 +1183,8 @@ def update_watch_rule(rule_id: int, data: WatchRuleIn, identity: DashboardUser):
     validate_watch_rule(data)
     db.save_watch_rule(settings, data.model_dump(), rule_id)
     rule = db.get_watch_rule(settings, rule_id)
+    if rule is None:
+        raise RuntimeError(f"Watch alert #{rule_id} could not be re-read after update")
     db.record_log(settings, "INFO", "Watch alert updated", f"{describe_rule(rule, settings)} by {actor(identity)}")
     return watch_rule_view(rule)
 
@@ -1322,7 +1326,10 @@ def create_channel(data: ChannelIn, identity: DashboardUser):
     config = merged_channel_config(data, None)
     channel_id = db.save_channel(settings, {**data.model_dump(), "config": config})
     db.record_log(settings, "INFO", "Channel added", f"{CHANNEL_TYPES[data.type]['label']} channel \"{data.name}\" added by {actor(identity)}")
-    return public_channel(db.get_channel(settings, channel_id))
+    channel = db.get_channel(settings, channel_id)
+    if channel is None:
+        raise RuntimeError(f"Channel #{channel_id} could not be re-read after insert")
+    return public_channel(channel)
 
 
 @app.put("/dashboard/api/channels/{channel_id}")
@@ -1333,7 +1340,10 @@ def update_channel(channel_id: int, data: ChannelIn, identity: DashboardUser):
     config = merged_channel_config(data, existing)
     db.save_channel(settings, {**data.model_dump(), "config": config}, channel_id)
     db.record_log(settings, "INFO", "Channel updated", f"Channel \"{data.name}\" updated by {actor(identity)}")
-    return public_channel(db.get_channel(settings, channel_id))
+    channel = db.get_channel(settings, channel_id)
+    if channel is None:
+        raise RuntimeError(f"Channel #{channel_id} could not be re-read after update")
+    return public_channel(channel)
 
 
 @app.delete("/dashboard/api/channels/{channel_id}")
