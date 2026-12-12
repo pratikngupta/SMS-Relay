@@ -24,6 +24,10 @@ const beat = (device) => `(() => { const x = new XMLHttpRequest(); x.open("POST"
 export const cases = [
   { name: "inbox-loads", view: "inbox", check: 'document.querySelectorAll(".letter").length > 0' },
   { name: "rules-loads", view: "rules", check: '!!document.querySelector("#ruleList li")' },
+  // The Contacts screen renders the seeded contact and group (seed.sh creates them through the
+  // dashboard API); the lists are filled by JS, so this also proves contacts.js loaded.
+  { name: "contacts-loads", view: "contacts",
+    check: 'document.querySelector("#contactList").textContent.includes("Ada Contact") && document.querySelector("#groupList").textContent.includes("Family")' },
   { name: "seed-watch-meta", view: "rules", check: '!!document.querySelector(".watch-meta")' },
   { name: "seed-sort-rule", view: "rules", check: '!!document.querySelector(".sort-rule")' },
   // Routing wires, keyed by the order /dashboard/api/devices lists phones (most recently seen

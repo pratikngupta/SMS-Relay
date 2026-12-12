@@ -1,9 +1,9 @@
-import { barChart } from "../charts.js?v=13";
-import { dayFmt, escapeHtml, listJoin } from "./format.js?v=13";
-import { $ } from "./dom.js?v=13";
-import { debounce } from "./util.js?v=13";
-import { api, toastError } from "./http.js?v=13";
-import { state } from "./state.js?v=13";
+import { barChart } from "../charts.js?v=14";
+import { dayFmt, escapeHtml, listJoin } from "./format.js?v=14";
+import { $ } from "./dom.js?v=14";
+import { debounce } from "./util.js?v=14";
+import { api, toastError } from "./http.js?v=14";
+import { state } from "./state.js?v=14";
 
 export async function loadStats() {
   try {

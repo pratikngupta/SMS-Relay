@@ -1,4 +1,4 @@
-export const VIEWS = ["inbox", "phone", "rules", "activity", "settings"];
+export const VIEWS = ["inbox", "phone", "rules", "activity", "settings", "contacts"];
 
 export const VIEW_ALIASES = { phones: "phone", forwarding: "rules", routing: "rules", alerts: "rules", watch: "rules" }; // old bookmarks
 
@@ -29,6 +29,8 @@ export const state = {
   dismissedCodes: new Set(),
   channels: [],
   channelTypes: {},
+  contacts: [],
+  contactGroups: [],
   rules: [],
   watchRules: [],
   watchMetrics: null,

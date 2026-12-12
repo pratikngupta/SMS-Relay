@@ -124,4 +124,12 @@ post /dashboard/api/rules '{"name": "Bank codes", "enabled": true, "match_sender
 post /dashboard/api/rules '{"name": "Everything else", "enabled": true, "match_sender": "", "match_body": "", "match_device": "", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 1}' >/dev/null
 post /dashboard/api/rules '{"name": "Old phone rule", "enabled": true, "match_sender": "", "match_body": "", "match_device": "Ghost Phone", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 2}' >/dev/null
 
-echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule, 3 rules"
+# One contact and one group so the Contacts screen and the rule editor's group pickers have
+# something real to render. The local peer is trusted for dashboard APIs and post() already
+# sends the CSRF header, so no admin token is needed here.
+contact_id=$(post /dashboard/api/contacts '{"name": "Ada Contact", "email": "ada@example.com"}' \
+  | sed -E 's/^\{"id":([0-9]+).*/\1/')
+group_id=$(post /dashboard/api/contact-groups "{\"name\": \"Family\", \"member_ids\": [$contact_id]}" \
+  | sed -E 's/^\{"id":([0-9]+).*/\1/')
+
+echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule, 3 rules, contact $contact_id, group $group_id"
