@@ -2,7 +2,7 @@ import json
 import logging
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from typing import Iterator
 
@@ -191,6 +191,41 @@ def init_db(settings: Settings) -> None:
         for column in ("email_to_group_id", "email_cc_group_id", "email_bcc_group_id"):
             if column not in rule_columns:
                 conn.execute(f"ALTER TABLE rules ADD COLUMN {column} INTEGER;")
+        # Per-role group lists replace the single-group INTEGER columns (2026-12-12 design):
+        # add the JSON columns, move any old reference into a one-element list, then drop the
+        # old column. DROP COLUMN needs SQLite >= 3.35; on an exotic runtime the dead column
+        # stays instead of failing startup, and _rule_row pops it defensively. Column names are
+        # literals throughout — identifiers never go through string construction.
+        if "email_to_group_ids" not in rule_columns:
+            conn.execute("ALTER TABLE rules ADD COLUMN email_to_group_ids TEXT NOT NULL DEFAULT '[]'")
+            if "email_to_group_id" in rule_columns:
+                for row in conn.execute(
+                    "SELECT id, email_to_group_id FROM rules WHERE email_to_group_id IS NOT NULL"
+                ).fetchall():
+                    conn.execute("UPDATE rules SET email_to_group_ids = ? WHERE id = ?",
+                                 (json.dumps([row[1]]), row[0]))
+                with suppress(sqlite3.OperationalError):
+                    conn.execute("ALTER TABLE rules DROP COLUMN email_to_group_id")
+        if "email_cc_group_ids" not in rule_columns:
+            conn.execute("ALTER TABLE rules ADD COLUMN email_cc_group_ids TEXT NOT NULL DEFAULT '[]'")
+            if "email_cc_group_id" in rule_columns:
+                for row in conn.execute(
+                    "SELECT id, email_cc_group_id FROM rules WHERE email_cc_group_id IS NOT NULL"
+                ).fetchall():
+                    conn.execute("UPDATE rules SET email_cc_group_ids = ? WHERE id = ?",
+                                 (json.dumps([row[1]]), row[0]))
+                with suppress(sqlite3.OperationalError):
+                    conn.execute("ALTER TABLE rules DROP COLUMN email_cc_group_id")
+        if "email_bcc_group_ids" not in rule_columns:
+            conn.execute("ALTER TABLE rules ADD COLUMN email_bcc_group_ids TEXT NOT NULL DEFAULT '[]'")
+            if "email_bcc_group_id" in rule_columns:
+                for row in conn.execute(
+                    "SELECT id, email_bcc_group_id FROM rules WHERE email_bcc_group_id IS NOT NULL"
+                ).fetchall():
+                    conn.execute("UPDATE rules SET email_bcc_group_ids = ? WHERE id = ?",
+                                 (json.dumps([row[1]]), row[0]))
+                with suppress(sqlite3.OperationalError):
+                    conn.execute("ALTER TABLE rules DROP COLUMN email_bcc_group_id")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS deliveries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -652,6 +687,13 @@ def delete_channel(settings: Settings, channel_id: int) -> bool:
 def _rule_row(row: sqlite3.Row) -> dict:
     item = dict(row)
     item["channel_ids"] = _parse_json(item["channel_ids"], "rules.channel_ids")
+    for key in ("email_to_group_ids", "email_cc_group_ids", "email_bcc_group_ids"):
+        if key in item:
+            item[key] = _parse_json(item[key], f"rules.{key}")
+    # If the schema upgrade could not DROP the single-group columns (SQLite < 3.35) they linger
+    # as dead ints; never surface them next to the lists.
+    for key in ("email_to_group_id", "email_cc_group_id", "email_bcc_group_id"):
+        item.pop(key, None)
     item["enabled"] = bool(item["enabled"])
     item["otp_only"] = bool(item["otp_only"])
     return item
@@ -667,20 +709,21 @@ def save_rule(settings: Settings, data: dict, rule_id: int | None = None) -> int
     values = (
         data["name"], int(data["enabled"]), data["match_sender"], data["match_body"], data["match_device"],
         int(data["otp_only"]), data["action"], json.dumps(data["channel_ids"]), data.get("match_category", ""),
-        data.get("email_to_group_id"), data.get("email_cc_group_id"), data.get("email_bcc_group_id"),
+        json.dumps(data.get("email_to_group_ids") or []), json.dumps(data.get("email_cc_group_ids") or []),
+        json.dumps(data.get("email_bcc_group_ids") or []),
     )
     with connect(settings) as conn:
         if rule_id is None:
             position = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM rules").fetchone()[0]
             cursor = conn.execute(
-                "INSERT INTO rules (name, enabled, match_sender, match_body, match_device, otp_only, action, channel_ids, match_category, email_to_group_id, email_cc_group_id, email_bcc_group_id, position) "
+                "INSERT INTO rules (name, enabled, match_sender, match_body, match_device, otp_only, action, channel_ids, match_category, email_to_group_ids, email_cc_group_ids, email_bcc_group_ids, position) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, position),
             )
             return _lastrowid(cursor)
         conn.execute(
             "UPDATE rules SET name = ?, enabled = ?, match_sender = ?, match_body = ?, match_device = ?, otp_only = ?, "
-            "action = ?, channel_ids = ?, match_category = ?, email_to_group_id = ?, email_cc_group_id = ?, email_bcc_group_id = ? WHERE id = ?",
+            "action = ?, channel_ids = ?, match_category = ?, email_to_group_ids = ?, email_cc_group_ids = ?, email_bcc_group_ids = ? WHERE id = ?",
             (*values, rule_id),
         )
         return rule_id
@@ -837,10 +880,29 @@ def save_contact_group(settings: Settings, data: dict, group_id: int | None = No
 def delete_contact_group(settings: Settings, group_id: int) -> bool:
     with connect(settings) as conn:
         conn.execute("DELETE FROM contact_group_members WHERE group_id = ?", (group_id,))
+        # Drop the group from every rule's role lists — rules fall back to the channel's own
+        # recipients. Same rewrite shape as delete_channel's channel_ids cleanup; every column
+        # name is a literal and every value stays parameterized.
         try:
-            conn.execute("UPDATE rules SET email_to_group_id = NULL WHERE email_to_group_id = ?", (group_id,))
-            conn.execute("UPDATE rules SET email_cc_group_id = NULL WHERE email_cc_group_id = ?", (group_id,))
-            conn.execute("UPDATE rules SET email_bcc_group_id = NULL WHERE email_bcc_group_id = ?", (group_id,))
+            rows = conn.execute(
+                "SELECT id, email_to_group_ids, email_cc_group_ids, email_bcc_group_ids FROM rules"
+            ).fetchall()
+            for row in rows:
+                kept = [
+                    [i for i in _parse_json(row["email_to_group_ids"], "rules.email_to_group_ids") if i != group_id],
+                    [i for i in _parse_json(row["email_cc_group_ids"], "rules.email_cc_group_ids") if i != group_id],
+                    [i for i in _parse_json(row["email_bcc_group_ids"], "rules.email_bcc_group_ids") if i != group_id],
+                ]
+                original = [
+                    _parse_json(row["email_to_group_ids"], "rules.email_to_group_ids"),
+                    _parse_json(row["email_cc_group_ids"], "rules.email_cc_group_ids"),
+                    _parse_json(row["email_bcc_group_ids"], "rules.email_bcc_group_ids"),
+                ]
+                if kept != original:
+                    conn.execute(
+                        "UPDATE rules SET email_to_group_ids = ?, email_cc_group_ids = ?, email_bcc_group_ids = ? WHERE id = ?",
+                        (json.dumps(kept[0]), json.dumps(kept[1]), json.dumps(kept[2]), row["id"]),
+                    )
         except sqlite3.OperationalError:
             # Rules table predates the email-group columns (schema migration runs at startup; a
             # direct helper call after init_db always has the columns).

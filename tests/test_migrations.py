@@ -75,6 +75,76 @@ def _build_v1_database(db_path: str) -> None:
     conn.close()
 
 
+def _build_pregroup_database(db_path: str) -> None:
+    """Recreate the intermediate schema: rules carrying the three single-group INTEGER
+    columns (the 2026-11-26 shape) but not the per-role JSON list columns, plus the
+    contacts tables, seeded so the migration has real references to move.
+    """
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            position INTEGER NOT NULL DEFAULT 0,
+            match_sender TEXT NOT NULL DEFAULT '',
+            match_body TEXT NOT NULL DEFAULT '',
+            match_device TEXT NOT NULL DEFAULT '',
+            otp_only INTEGER NOT NULL DEFAULT 0,
+            action TEXT NOT NULL DEFAULT 'forward',
+            channel_ids TEXT NOT NULL DEFAULT '[]',
+            match_category TEXT NOT NULL DEFAULT '',
+            email_to_group_id INTEGER,
+            email_cc_group_id INTEGER,
+            email_bcc_group_id INTEGER
+        );
+        CREATE TABLE contacts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE contact_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE contact_group_members (
+            group_id INTEGER NOT NULL,
+            contact_id INTEGER NOT NULL,
+            PRIMARY KEY (group_id, contact_id)
+        );
+        """
+    )
+    conn.execute("INSERT INTO contacts (id, name, email, created_at) VALUES (1, 'Ada', 'ada@example.com', ?)", (_RECEIVED_AT,))
+    conn.execute("INSERT INTO contact_groups (id, name, created_at) VALUES (1, 'Family', ?)", (_RECEIVED_AT,))
+    conn.execute("INSERT INTO contact_group_members (group_id, contact_id) VALUES (1, 1)")
+    conn.execute(
+        "INSERT INTO rules (id, name, channel_ids, email_to_group_id) VALUES (1, 'bank', '[]', 1)"
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_single_group_columns_migrate_to_lists(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "pregroup.db")
+    monkeypatch.setattr(main.settings, "db_path", db_path)
+    _build_pregroup_database(db_path)
+
+    db.init_db(main.settings)
+
+    rules = db.list_rules(main.settings)
+    assert len(rules) == 1
+    assert rules[0]["email_to_group_ids"] == [1]
+    assert rules[0]["email_cc_group_ids"] == []
+    assert rules[0]["email_bcc_group_ids"] == []
+    with db.connect(main.settings) as conn:
+        cols = _columns(conn, "rules")
+        assert "email_to_group_ids" in cols
+        assert "email_to_group_id" not in cols  # old column dropped (SQLite >= 3.35)
+
+
 def test_pre_split_database_migrates(tmp_path, monkeypatch):
     db_path = str(tmp_path / "old.db")
     monkeypatch.setattr(main.settings, "db_path", db_path)
@@ -104,7 +174,7 @@ def test_pre_split_database_migrates(tmp_path, monkeypatch):
 
         # The rules table (absent in v1) is created with its later columns.
         rule_cols = _columns(conn, "rules")
-        for col in ("match_category", "email_to_group_id", "email_cc_group_id", "email_bcc_group_id"):
+        for col in ("match_category", "email_to_group_ids", "email_cc_group_ids", "email_bcc_group_ids"):
             assert col in rule_cols
 
         # Every post-v1 table now exists.
