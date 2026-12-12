@@ -1,12 +1,11 @@
-import { escapeHtml } from "./format.js?v=12";
-import { $, icon } from "./dom.js?v=12";
-import { debounce } from "./util.js?v=12";
-import { api, toastError } from "./http.js?v=12";
-import { state } from "./state.js?v=12";
+import { $ } from "./dom.js?v=13";
+import { debounce } from "./util.js?v=13";
+import { api, toastError } from "./http.js?v=13";
+import { state } from "./state.js?v=13";
 
 export const CATEGORY_META = {
-  important: { label: "Important", icon: "alert", tone: "attention" },
-  bank: { label: "Bank", icon: "bank", tone: "attention" },
+  "important-otp": { label: "Important — OTP", icon: "shield", tone: "attention" },
+  "important-bank": { label: "Important — Bank update", icon: "bank", tone: "attention" },
   spam: { label: "Spam", icon: "ban", tone: "junk" },
   low: { label: "Not important", icon: "sort", tone: "quiet" },
   other: { label: "Unsorted", icon: "sort", tone: "quiet" },
@@ -24,18 +23,53 @@ export async function loadCategories() {
   } catch (error) { toastError(error); }
 }
 
+function chipButton(key, label, count) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.category = key;
+  button.className = state.category === key ? "active" : "";
+  button.append(document.createTextNode(label));
+  if (count) {
+    const counter = document.createElement("span");
+    counter.className = "chip-count";
+    counter.textContent = String(count);
+    button.append(document.createTextNode(" "));
+    button.append(counter);
+  }
+  return button;
+}
+
+function tallyItem(c) {
+  const span = document.createElement("span");
+  span.className = "sort-tally";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "i i-sm");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${CATEGORY_META[c.key]?.icon || "sort"}`);
+  svg.append(use);
+  span.append(svg);
+  const strong = document.createElement("strong");
+  strong.textContent = c.count.toLocaleString();
+  span.append(strong);
+  span.append(document.createTextNode(c.label));
+  return span;
+}
+
 export function renderCategoryChips() {
   const total = (state.categories || []).reduce((sum, c) => sum + c.count, 0);
-  const chip = (key, label, count) =>
-    `<button type="button" data-category="${escapeHtml(key)}" class="${state.category === key ? "active" : ""}">${escapeHtml(label)}${count ? ` <span class="chip-count">${count}</span>` : ""}</button>`;
-  // Only categories the archive actually holds are offered: an empty one is a chip that can
-  // only ever say "no matches". The All chip stays regardless.
-  $("#categoryChips").innerHTML = chip("", "All", total) + (state.categories || []).filter((c) => c.count > 0).map((c) => chip(c.key, c.label, c.count)).join("");
+  const container = $("#categoryChips");
+  container.replaceChildren(
+    chipButton("", "All", total),
+    ...(state.categories || []).filter((c) => c.count > 0).map((c) => chipButton(c.key, c.label, c.count)),
+  );
 }
 
 export function renderSortSummary() {
-  $("#sortSummary").innerHTML = (state.categories || []).map((c) =>
-    `<span class="sort-tally">${icon(CATEGORY_META[c.key]?.icon || "sort")}<strong>${c.count.toLocaleString()}</strong>${escapeHtml(c.label)}</span>`).join("");
+  const container = $("#sortSummary");
+  container.replaceChildren(
+    ...(state.categories || []).map((c) => tallyItem(c)),
+  );
 }
 
 export const loadCategoriesSoon = debounce(loadCategories, 800);

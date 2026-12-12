@@ -1,6 +1,6 @@
-import { escapeHtml } from "./format.js?v=12";
-import { $, $$, icon } from "./dom.js?v=12";
-import { showLogin } from "./auth.js?v=12";
+import { escapeHtml } from "./format.js?v=13";
+import { $, icon } from "./dom.js?v=13";
+import { showLogin } from "./auth.js?v=13";
 
 export const API = "/dashboard/api";
 

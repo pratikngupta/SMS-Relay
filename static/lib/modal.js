@@ -1,5 +1,5 @@
-import { escapeHtml } from "./format.js?v=12";
-import { $, icon } from "./dom.js?v=12";
+import { escapeHtml } from "./format.js?v=13";
+import { $, icon } from "./dom.js?v=13";
 
 export function confirmDialog(title, text, confirmLabel = "Delete") {
   return new Promise((resolve) => {

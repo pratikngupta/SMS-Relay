@@ -1,10 +1,47 @@
-import { escapeHtml } from "../lib/format.js?v=12";
-import { $, $$, icon } from "../lib/dom.js?v=12";
-import { api, toast, toastError } from "../lib/http.js?v=12";
-import { confirmDialog } from "../lib/modal.js?v=12";
-import { CATEGORY_KEYS, CATEGORY_META, loadCategories } from "../lib/categories.js?v=12";
-import { loadAlerts } from "../lib/alerts.js?v=12";
-import { state } from "../lib/state.js?v=12";
+import { $, $$ } from "../lib/dom.js?v=13";
+
+// Build a DOM node without innerHTML: every user value is set via textContent/.value, so
+// template markup can never carry unescaped content.
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null) continue;
+    if (key === "className") node.className = value;
+    else if (key === "textContent") node.textContent = value;
+    else if (key === "hidden") node.hidden = Boolean(value);
+    else if (key.startsWith("data-")) node.dataset[key.slice(5)] = value;
+    else if (key === "value") node.value = value;
+    else if (key === "checked") node.checked = Boolean(value);
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of Array.isArray(children) ? children : [children]) {
+    if (child === undefined || child === null) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function fieldWrap(labelText, control) {
+  const label = el("label", { className: "field" });
+  label.append(el("span", { textContent: labelText }));
+  label.append(control);
+  return label;
+}
+
+function selectWithOptions(name, options, selected) {
+  const select = el("select", { className: "select", name });
+  for (const [value, label] of options) {
+    const option = el("option", { value, textContent: label });
+    if (String(value) === String(selected)) option.selected = true;
+    select.append(option);
+  }
+  return select;
+}
+import { api, toast, toastError } from "../lib/http.js?v=13";
+import { confirmDialog } from "../lib/modal.js?v=13";
+import { CATEGORY_KEYS, CATEGORY_META, loadCategories } from "../lib/categories.js?v=13";
+import { loadAlerts } from "../lib/alerts.js?v=13";
+import { state } from "../lib/state.js?v=13";
 
 export function watchBody(form) {
   return {
@@ -28,39 +65,86 @@ export function watchModal(rule = null) {
     require_not_charging: true, channels: [], repeat_minutes: 0, notify_recovery: true, enabled: true,
   };
   const modal = $("#modal");
-  modal.innerHTML = `
-    <form id="watchForm">
-      <div class="modal-head"><h2>${rule ? "Edit alert" : "Add an alert"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
-      <div class="modal-body">
-        <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(r.name)}" placeholder="Battery low on the work phone"></label>
-        <label class="field"><span>Phone</span><select class="select" name="device"><option value="">Any phone</option>${
-          [...new Set([...state.devices.map((d) => d.device_name), r.device].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}" ${n === r.device ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")
-        }</select></label>
-        <label class="field"><span>Watch</span><select class="select" name="metric">${Object.entries(metrics).map(([key, spec]) =>
-          `<option value="${key}" ${key === r.metric ? "selected" : ""}>${escapeHtml(spec.label)}</option>`).join("")}</select></label>
-        <div class="field-row" id="watchCompare">
-          <label class="field"><span>Trigger when it</span><select class="select" name="operator">
-            <option value="below">falls below</option><option value="above">goes above</option></select></label>
-          <label class="field"><span>Threshold</span><input class="input" name="threshold" type="number" min="0" step="1" value="${Number(r.threshold)}"></label>
-        </div>
-        <label class="switch field" id="watchCharging" hidden><input type="checkbox" name="require_not_charging" ${r.require_not_charging ? "checked" : ""}><span>Only while the phone is not charging</span></label>
-        <div class="field"><span>Tell these channels</span>
-          <div class="check-list">${state.channels.map((c) => `
-            <label><input type="checkbox" name="channel" value="${escapeHtml(c.id)}" ${r.channels.map(String).includes(String(c.id)) ? "checked" : ""} ${c.builtin && !c.enabled ? "disabled" : ""}>${escapeHtml(c.name)}${c.enabled ? "" : ' <span class="faint">(off)</span>'}</label>`).join("")}
-          </div>
-        </div>
-        <label class="field"><span>Repeat while it stays tripped (minutes, 0 = once)</span><input class="input" name="repeat_minutes" type="number" min="0" max="1440" value="${Number(r.repeat_minutes)}"></label>
-        <label class="switch field"><input type="checkbox" name="notify_recovery" ${r.notify_recovery ? "checked" : ""}><span>Tell me when it is back to normal</span></label>
-        <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Alert is on</span></label>
-        <p class="try-result" id="watchPreview" aria-live="polite"></p>
-      </div>
-      <div class="modal-foot">
-        <span class="inline-status" id="watchStatus" role="status"></span>
-        <button class="btn" type="button" id="watchCheck">Check the phones now</button>
-        <button class="btn primary" type="submit">${rule ? "Save alert" : "Add alert"}</button>
-      </div>
-    </form>`;
-  const form = $("#watchForm");
+  const form = el("form", { id: "watchForm" });
+
+  const head = el("div", { className: "modal-head" }, [
+    el("h2", { textContent: rule ? "Edit alert" : "Add an alert" }),
+    el("button", { className: "icon-btn", value: "cancel", formmethod: "dialog", formnovalidate: "", "aria-label": "Close", type: "button", textContent: "✕" }),
+  ]);
+  const body = el("div", { className: "modal-body" });
+
+  const nameInput = el("input", { className: "input", name: "name", required: "", maxlength: "80", value: r.name, placeholder: "Battery low on the work phone" });
+  body.append(fieldWrap("Name", nameInput));
+
+  const devices = [...new Set([...state.devices.map((d) => d.device_name), r.device].filter(Boolean))];
+  const deviceSelect = selectWithOptions("device", [["", "Any phone"], ...devices.map((n) => [n, n])], r.device);
+  body.append(fieldWrap("Phone", deviceSelect));
+
+  const metricSelect = selectWithOptions("metric", Object.entries(metrics).map(([key, spec]) => [key, spec.label]), r.metric);
+  body.append(fieldWrap("Watch", metricSelect));
+
+  const operatorSelect = selectWithOptions("operator", [["below", "falls below"], ["above", "goes above"]], r.operator);
+  const thresholdInput = el("input", { className: "input", name: "threshold", type: "number", min: "0", max: "100", step: "1", value: String(Number(r.threshold)) });
+  const compareRow = el("div", { className: "field-row", id: "watchCompare" }, [
+    fieldWrap("Trigger when it", operatorSelect),
+    fieldWrap("Threshold", thresholdInput),
+  ]);
+  body.append(compareRow);
+
+  const chargingInput = el("input", { type: "checkbox", name: "require_not_charging" });
+  chargingInput.checked = Boolean(r.require_not_charging);
+  const chargingLabel = el("label", { className: "switch field", id: "watchCharging" }, [
+    chargingInput,
+    el("span", { textContent: "Only while the phone is not charging" }),
+  ]);
+  chargingLabel.hidden = true;
+  body.append(chargingLabel);
+
+  const channelChecks = state.channels.map((c) => {
+    const checkbox = el("input", { type: "checkbox", name: "channel", value: String(c.id) });
+    checkbox.checked = r.channels.map(String).includes(String(c.id));
+    checkbox.disabled = c.builtin && !c.enabled;
+    const label = el("label");
+    label.append(checkbox);
+    label.append(document.createTextNode(c.name));
+    if (!c.enabled) label.append(el("span", { className: "faint", textContent: "(off)" }));
+    return label;
+  });
+  const channelsField = el("div", { className: "field" }, [
+    el("span", { textContent: "Tell these channels" }),
+    el("div", { className: "check-list" }, channelChecks),
+  ]);
+  body.append(channelsField);
+
+  const repeatInput = el("input", { className: "input", name: "repeat_minutes", type: "number", min: "0", max: "1440", value: String(Number(r.repeat_minutes)) });
+  body.append(fieldWrap("Repeat while it stays tripped (minutes, 0 = once)", repeatInput));
+
+  const notifyRecoveryInput = el("input", { type: "checkbox", name: "notify_recovery" });
+  notifyRecoveryInput.checked = Boolean(r.notify_recovery);
+  body.append(el("label", { className: "switch field" }, [
+    notifyRecoveryInput,
+    el("span", { textContent: "Tell me when it is back to normal" }),
+  ]));
+
+  const enabledInput = el("input", { type: "checkbox", name: "enabled" });
+  enabledInput.checked = Boolean(r.enabled);
+  body.append(el("label", { className: "switch field" }, [
+    enabledInput,
+    el("span", { textContent: "Alert is on" }),
+  ]));
+
+  body.append(el("p", { className: "try-result", id: "watchPreview", "aria-live": "polite" }));
+
+  const formFooter = el("div", { className: "modal-foot" }, [
+    el("span", { className: "inline-status", id: "watchStatus", role: "status" }),
+    el("button", { className: "btn", id: "watchCheck", textContent: "Check the phones now" }),
+    el("button", { className: "btn primary", type: "submit", textContent: rule ? "Save alert" : "Add alert" }),
+  ]);
+
+  form.append(head);
+  form.append(body);
+  form.append(formFooter);
+  modal.replaceChildren(form);
   const syncFields = () => {
     const spec = metrics[form.elements.metric.value] || {};
     $("#watchCompare").hidden = !spec.numeric;
@@ -94,9 +178,12 @@ export function watchModal(rule = null) {
     const out = $("#watchPreview");
     try {
       const result = await api("/watch-rules/preview", { method: "POST", body: watchBody(form) });
-      const readings = result.readings.map((r) =>
-        `${escapeHtml(r.device_name)}: ${escapeHtml(r.value === null ? "no reading yet" : String(r.value))}${r.tripped ? " — would fire" : " — fine"}`);
-      out.innerHTML = `${escapeHtml(result.sentence)} ${readings.length ? `<b>${readings.join(" · ")}</b>` : "No phone matches this alert yet."} Nothing was sent.`;
+      const readings = result.readings.map((r) => `${r.device_name}: ${r.value === null ? "no reading yet" : String(r.value)}${r.tripped ? " — would fire" : " — fine"}`);
+      out.replaceChildren(
+        document.createTextNode(
+          result.sentence + " " + (readings.length ? readings.join(" · ") : "No phone matches this alert yet.") + " Nothing was sent.",
+        ),
+      );
     } catch (error) { out.textContent = error.message; }
   });
   modal.showModal();
@@ -149,23 +236,47 @@ export function watchBodyFromRule(rule, enabled) {
 
 export function sortRuleModal(rule = null) {
   const modal = $("#modal");
-  const r = rule || { name: "", enabled: true, match_sender: "", match_body: "", category: "important" };
-  modal.innerHTML = `
-    <form id="sortForm">
-      <div class="modal-head"><h2>${rule ? "Edit sorting rule" : "Add a sorting rule"}</h2><button class="icon-btn" value="cancel" formmethod="dialog" formnovalidate aria-label="Close">${icon("x", "i")}</button></div>
-      <div class="modal-body">
-        <label class="field"><span>Name</span><input class="input" name="name" required maxlength="80" value="${escapeHtml(r.name)}" placeholder="Work numbers are important"></label>
-        <p class="help">Every condition you fill in must match. Separate alternatives with commas, or wrap a pattern in /slashes/ to use a regular expression.</p>
-        <label class="field"><span>Sender contains</span><input class="input" name="match_sender" maxlength="500" value="${escapeHtml(r.match_sender)}" placeholder="HDFC, +1555"></label>
-        <label class="field"><span>Text contains</span><input class="input" name="match_body" maxlength="500" value="${escapeHtml(r.match_body)}" placeholder="/order #\\d+/, delivery"></label>
-        <label class="field"><span>Sort as</span><select class="select" name="category">${CATEGORY_KEYS.map((key) =>
-          `<option value="${key}" ${key === r.category ? "selected" : ""}>${escapeHtml(CATEGORY_META[key].label)}</option>`).join("")}</select></label>
-        <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Rule is on</span></label>
-        <p class="help">Rules are checked from the top and the first one that matches wins. A category you set by hand on a message always beats a rule.</p>
-      </div>
-      <div class="modal-foot"><span class="inline-status" id="sortStatus" role="status"></span><button class="btn" value="cancel" formmethod="dialog" formnovalidate>Cancel</button><button class="btn primary" type="submit">${rule ? "Save rule" : "Add rule"}</button></div>
-    </form>`;
-  const form = $("#sortForm");
+  const r = rule || { name: "", enabled: true, match_sender: "", match_body: "", category: "important-otp" };
+
+  const form = el("form", { id: "sortForm" });
+  const head = el("div", { className: "modal-head" }, [
+    el("h2", { textContent: rule ? "Edit sorting rule" : "Add a sorting rule" }),
+    el("button", { className: "icon-btn", value: "cancel", formmethod: "dialog", formnovalidate: "", "aria-label": "Close", type: "button", textContent: "✕" }),
+  ]);
+  const body = el("div", { className: "modal-body" });
+
+  const nameInput = el("input", { className: "input", name: "name", required: "", maxlength: "80", value: r.name, placeholder: "Work numbers are important" });
+  body.append(fieldWrap("Name", nameInput));
+  body.append(el("p", { className: "help", textContent: "Every condition you fill in must match. Separate alternatives with commas, or wrap a pattern in /slashes/ to use a regular expression." }));
+
+  const senderInput = el("input", { className: "input", name: "match_sender", maxlength: "500", value: r.match_sender, placeholder: "HDFC, +1555" });
+  body.append(fieldWrap("Sender contains", senderInput));
+
+  const bodyInput = el("input", { className: "input", name: "match_body", maxlength: "500", value: r.match_body, placeholder: "/order #\\d+/, delivery" });
+  body.append(fieldWrap("Text contains", bodyInput));
+
+  const categorySelect = selectWithOptions("category", CATEGORY_KEYS.map((key) => [key, CATEGORY_META[key].label]), r.category);
+  body.append(fieldWrap("Sort as", categorySelect));
+
+  const enabledInput = el("input", { type: "checkbox", name: "enabled" });
+  enabledInput.checked = Boolean(r.enabled);
+  body.append(el("label", { className: "switch field" }, [
+    enabledInput,
+    el("span", { textContent: "Rule is on" }),
+  ]));
+
+  body.append(el("p", { className: "help", textContent: "Rules are checked from the top and the first one that matches wins. A category you set by hand on a message always beats a rule." }));
+
+  const formFooter = el("div", { className: "modal-foot" }, [
+    el("span", { className: "inline-status", id: "sortStatus", role: "status" }),
+    el("button", { className: "btn", value: "cancel", formmethod: "dialog", formnovalidate: "", textContent: "Cancel" }),
+    el("button", { className: "btn primary", type: "submit", textContent: rule ? "Save rule" : "Add rule" }),
+  ]);
+
+  form.append(head);
+  form.append(body);
+  form.append(formFooter);
+  modal.replaceChildren(form);
   form.addEventListener("submit", async (event) => {
     // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
     if (event.submitter && event.submitter.formMethod === "dialog") return;

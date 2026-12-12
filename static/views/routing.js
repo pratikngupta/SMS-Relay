@@ -1,12 +1,12 @@
-import { escapeHtml, listJoin } from "../lib/format.js?v=12";
-import { $, $$, icon } from "../lib/dom.js?v=12";
-import { debounce } from "../lib/util.js?v=12";
-import { api, toast, toastError } from "../lib/http.js?v=12";
-import { confirmDialog } from "../lib/modal.js?v=12";
-import { go, multiPhone, state } from "../lib/state.js?v=12";
-import { statusLabel } from "../lib/devices.js?v=12";
-import { CHANNEL_GLYPH, channelName, stripMask } from "../lib/channels.js?v=12";
-import { CATEGORY_META } from "../lib/categories.js?v=12";
+import { escapeHtml, listJoin } from "../lib/format.js?v=13";
+import { $, $$, icon } from "../lib/dom.js?v=13";
+import { debounce } from "../lib/util.js?v=13";
+import { api, toast, toastError } from "../lib/http.js?v=13";
+import { confirmDialog } from "../lib/modal.js?v=13";
+import { go, multiPhone, state } from "../lib/state.js?v=13";
+import { statusLabel } from "../lib/devices.js?v=13";
+import { CHANNEL_GLYPH, channelName, stripMask } from "../lib/channels.js?v=13";
+import { CATEGORY_META } from "../lib/categories.js?v=13";
 
 export async function loadForwarding() {
   try {

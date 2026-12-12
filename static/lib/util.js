@@ -1,4 +1,3 @@
-import { $, $$ } from "./dom.js?v=12";
 
 export function debounce(fn, ms) {
   let timer;

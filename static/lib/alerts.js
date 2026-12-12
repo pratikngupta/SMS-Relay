@@ -1,10 +1,10 @@
-import { escapeHtml, listJoin } from "./format.js?v=12";
-import { $, $$, icon } from "./dom.js?v=12";
-import { debounce } from "./util.js?v=12";
-import { api, toastError } from "./http.js?v=12";
-import { CATEGORY_META, categoryLabel } from "./categories.js?v=12";
-import { channelName } from "./channels.js?v=12";
-import { state } from "./state.js?v=12";
+import { escapeHtml, listJoin } from "./format.js?v=13";
+import { $, icon } from "./dom.js?v=13";
+import { debounce } from "./util.js?v=13";
+import { api, toastError } from "./http.js?v=13";
+import { CATEGORY_META, categoryLabel } from "./categories.js?v=13";
+import { channelName } from "./channels.js?v=13";
+import { state } from "./state.js?v=13";
 
 export function flagWord(metric, value) {
   if (metric === "signal") return String(value || "").toLowerCase() === "connected" ? "Connected" : "No signal";
