@@ -19,3 +19,6 @@ Thumbs.db
 
 # superpowers execution scratch (SDD ledgers, briefs, review packages)
 .superpowers/
+
+# impeccable skill local state (hook cache, live-reload config)
+.impeccable/
