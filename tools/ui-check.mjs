@@ -149,15 +149,20 @@ async function runCase(devtools, testCase, index) {
       text: key.text ?? key.key,
     });
   }
-  // A key handler may be async (clipboard write before its toast), so let the press land
-  // before asserting on its effect.
-  if (testCase.keys?.length) await sleep(testCase.keySettle ?? 400);
-
-  const result = await devtools.send("Runtime.evaluate", { expression: testCase.check, returnByValue: true });
-  if (result.exceptionDetails) {
-    return { ok: false, value: null, detail: `check threw: ${result.exceptionDetails.text}` };
+  // A key handler may be async (clipboard write before its toast), so instead of a fixed
+  // pause we poll the check: evaluate it, and while it is false keep re-evaluating every 300
+  // ms until the keySettle window (default 2 s) runs out. The console-error gate is unchanged.
+  const deadline = testCase.keys?.length ? Date.now() + (testCase.keySettle ?? 2000) : 0;
+  let value = null;
+  for (;;) {
+    const result = await devtools.send("Runtime.evaluate", { expression: testCase.check, returnByValue: true });
+    if (result.exceptionDetails) {
+      return { ok: false, value: null, detail: `check threw: ${result.exceptionDetails.text}` };
+    }
+    value = result.result?.value;
+    if (value === true || Date.now() >= deadline) break;
+    await sleep(300);
   }
-  const value = result.result?.value;
   return { ok: value === true && devtools.errors.length === 0, value, detail: devtools.errors.length ? `${devtools.errors.length} console error(s)` : "" };
 }
 

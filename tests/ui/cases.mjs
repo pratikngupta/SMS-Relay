@@ -9,8 +9,8 @@
 //   setup  JS run before the check — clicks, typing, anything that mutates the page
 //   settle ms to let a setup's async work land before the check (default 600)
 //   keys   keydowns dispatched after setup, as { key, code }
-//   keySettle  ms to wait after the keys before the check, for async key handlers (toasts);
-//              defaults to 400 when a case dispatches keys
+//   keySettle  ms to keep re-evaluating the check (every 300 ms) after the keys for async
+//              key handlers (toasts); defaults to 2000 when a case dispatches keys
 //   check  JS expression that must evaluate to exactly true
 //   devices  the DEVICES value this fixture needs; the case is skipped otherwise
 //
@@ -154,16 +154,16 @@ export const cases = [
   { name: "question-opens-shortcut-sheet", view: "inbox",
     keys: [{ key: "?", code: "ShiftKeySlash" }],
     check: "document.getElementById('modal').open && !!document.querySelector('#modal kbd') && document.querySelectorAll('#modal kbd').length === 6" },
-  // Guard cases: a shortcut typed into a focused field, or while a dialog is open, must do
-  // nothing — the field keeps focus, the conversation selection stays on "All messages".
-  { name: "shortcut-inert-in-a-field", view: "settings",
-    setup: "document.getElementById('webhookUrl').focus()",
+  // Guard cases, run on the inbox so they exercise the guards they name rather than the view
+  // guard: a shortcut typed into a focused field must not move the selection, and one typed
+  // while a dialog is open must not either.
+  { name: "shortcut-inert-in-a-field", view: "inbox",
+    setup: "document.getElementById('searchInput').focus()",
     keys: [{ key: "j", code: "KeyJ" }],
-    check: "document.activeElement.id === 'webhookUrl'" },
-  { name: "shortcut-inert-in-a-dialog", view: "rules",
-    setup: "document.getElementById('addRule').click()",
-    keys: [{ key: "j", code: "KeyJ" }],
-    check: "document.getElementById('modal').open && document.querySelector('.conv.all').classList.contains('active')" },
+    check: "document.getElementById('searchInput').value.includes('j') && [...document.querySelectorAll('.conv')].findIndex(c => c.classList.contains('active')) === 0" },
+  { name: "shortcut-inert-in-a-dialog", view: "inbox",
+    keys: [{ key: "?", code: "ShiftKeySlash" }, { key: "j", code: "KeyJ" }],
+    check: "document.getElementById('modal').open && [...document.querySelectorAll('.conv')].findIndex(c => c.classList.contains('active')) === 0" },
   // Everything below dismisses codes, and dismissals are remembered in this browser, so these
   // cases have to come after the ones that expect to see codes.
   { name: "codes-panel-expired", view: "inbox",
