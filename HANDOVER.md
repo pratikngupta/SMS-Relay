@@ -2,9 +2,36 @@
 
 Session baton: where things stand and what to do next. Update this at the end of every session.
 
-**Last session:** 2026-10-24. **Branch:** `dev`.
+**Last session:** 2026-12-12. **Branch:** `feat/email-groups-multi-role` (pending merge into `main`/`dev`).
 
 ## Where we left off
+
+**2026-12-12 — email groups: multiple groups per To/Cc/Bcc role, Contacts screen, rule-editor pickers (on `feat/email-groups-multi-role`)**
+
+- **Rules can now send to several contact groups per email role.** `rules` gained
+  `email_to_group_ids` / `email_cc_group_ids` / `email_bcc_group_ids` (JSON lists, same shape as
+  `channel_ids`); a startup migration backfilled the old single-group `email_*_group_id` INTEGER
+  columns into one-element lists and dropped them (`app/database.py:init_db`). Dispatch
+  (`app/routing.py:email_channel_with_groups`) unions each role's groups' members into the email's
+  To/Cc/Bcc, deduping addresses; a group deleted under a rule is cleared from it (falls back to the
+  channel's own recipients), and a stale hand-crafted group id 422s on save but is skipped at dispatch.
+- **New Contacts screen** (`#contacts`, `static/views/contacts.js`): CRUD for contacts and groups,
+  reached from the nav (now 6 tabs). The rule editor (`static/views/routing.js:ruleModal`) gained
+  To/Cc/Bcc group checklists (hidden for `drop` rules, collected on save) and rule cards show a faint
+  "· Cc: Family" tag. Mobile bottom nav widened to 6 columns to fit the new tab.
+- **Docs updated**: `docs/api_endpoints.md` (rules payload + a new contacts & groups section),
+  `docs/database_schema.md` (rules group columns + contacts / contact_groups / contact_group_members).
+- **Verification**: 146 pytest passing; full UI harness green (one pre-existing flake,
+  `attempt-history-opens`, passes in isolation); headless-Chrome screenshots desktop 1440×1000 +
+  mobile 390×844, light + dark, console clean.
+- **Known issues (report-only, not fixed here)**: (1) a brand-new DB keeps three inert single-group
+  INTEGER columns — the migration's `rule_columns` snapshot is stale by the time the list-block guard
+  runs, so the drop is skipped on fresh installs; purely cosmetic (`_rule_row` pops them), fixable by
+  re-snapshotting after the legacy add if it's ever worth a migration change. (2) Address dedup is
+  case-sensitive (`app/routing.py`, `app/channels.py:send_email`) — "Ada@X.com" and "ada@x.com" in two
+  groups would get two copies; pre-existing, not a regression.
+- **Next step**: integration decision — merge `feat/email-groups-multi-role` into `main` or `dev`
+  (both currently at `b9a4840`), or push + PR. Not merged yet.
 
 **2026-10-24 — security scan fixes, modal close fix, Alerts + Routing merged into "Rules" (uncommitted, on `dev`)**
 

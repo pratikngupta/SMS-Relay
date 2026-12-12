@@ -103,8 +103,36 @@ Settings by `builtin_email_channel()`), not a row.
 | `otp_only` | INTEGER | Only matches when a code is detected |
 | `action` | TEXT | `forward` or `drop` (archive only) |
 | `channel_ids` | TEXT | JSON list of strings, e.g. `["email","3"]` |
+| `email_to_group_ids`, `email_cc_group_ids`, `email_bcc_group_ids` | TEXT | JSON lists of contact-group ids, e.g. `[2,3]`. A rule may put several groups on one role; dispatch unions each role's members into the email's To/Cc/Bcc (deduped). Deleting a group clears its id from all three. Replaced the old single-group `email_*_group_id` INTEGER columns, which a startup migration backfilled into one-element lists and dropped. |
 
 Deleting a channel removes its id from every rule's `channel_ids`.
+
+## contacts
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | Referenced by `contact_group_members` |
+| `name` | TEXT NOT NULL | |
+| `email` | TEXT NOT NULL | No uniqueness constraint — the same address may appear twice; dispatch dedups |
+| `created_at` | TEXT | |
+
+## contact_groups
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | Referenced by rules' `email_*_group_ids` and `contact_group_members` |
+| `name` | TEXT NOT NULL | |
+| `created_at` | TEXT | |
+
+## contact_group_members
+
+| Column | Type | Notes |
+|---|---|---|
+| `group_id` | INTEGER | PK part; FK to `contact_groups` |
+| `contact_id` | INTEGER | PK part; FK to `contacts` |
+
+A group is any number of contacts under one name. Deleting a contact removes its membership rows;
+deleting a group removes its membership rows and clears its id from every rule's `email_*_group_ids`.
 
 ## category_rules
 

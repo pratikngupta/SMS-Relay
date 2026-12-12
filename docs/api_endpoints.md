@@ -76,9 +76,27 @@ Payload fields: `docs/companion_app_protocol.md`.
 | POST | `/dashboard/api/channels/test` | Channel body + optional `id` (to reuse stored secrets); sends a test notification |
 | POST | `/dashboard/api/channels/email/test` | Test the built-in email channel with saved settings |
 | GET | `/dashboard/api/rules` | Ordered by position |
-| POST / PUT / DELETE | `/dashboard/api/rules[/{id}]` | `{name, enabled, match_sender, match_body, match_device, match_category, otp_only, action: forward\|drop, channel_ids[]}`; forward requires ≥1 known channel; regexes are compiled to validate and capped at 200 characters |
+| POST / PUT / DELETE | `/dashboard/api/rules[/{id}]` | `{name, enabled, match_sender, match_body, match_device, match_category, otp_only, action: forward\|drop, channel_ids[], email_to_group_ids[], email_cc_group_ids[], email_bcc_group_ids[]}`; forward requires ≥1 known channel; each `email_*_group_ids[]` holds ≤50 existing contact-group ids (a stale id → 422 naming it) and unions that role's members into the email's To/Cc/Bcc; regexes are compiled to validate and capped at 200 characters |
 | POST | `/dashboard/api/rules/reorder` | `{ids:[...]}` → new ordered list |
 | POST | `/dashboard/api/rules/preview` | `{sender, message, device_name?}` → `{rule, channel_ids, channels, otp, category, category_source, category_label}` (nothing is sent) |
+
+## Dashboard: contacts & groups
+
+Email contacts and the groups a rule can send them to. A rule's `email_*_group_ids` reference
+these; deleting a group clears its id from every rule (the rule falls back to the channel's own
+recipients), and deleting a contact removes it from every group.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/dashboard/api/contacts` | All contacts |
+| POST | `/dashboard/api/contacts` | `{name, email}` → 201, returns the contact |
+| PUT | `/dashboard/api/contacts/{id}` | `{name, email}`; 404 on unknown id; returns the contact |
+| DELETE | `/dashboard/api/contacts/{id}` | 404 on unknown id; also removes it from every group |
+| GET | `/dashboard/api/contact-groups` | Groups with `member_count` (no member list) |
+| GET | `/dashboard/api/contact-groups/{id}` | One group with `members[]` (`{id, name, email}`); 404 on unknown id |
+| POST | `/dashboard/api/contact-groups` | `{name, member_ids[]}` → 201; member ids must exist (422 otherwise); returns the group |
+| PUT | `/dashboard/api/contact-groups/{id}` | `{name, member_ids[]}`; 404 on unknown id; returns the group |
+| DELETE | `/dashboard/api/contact-groups/{id}` | 404 on unknown id; also clears the id from every rule's `email_*_group_ids` |
 
 ## Dashboard: alerts (phone watch) and message sorting
 
