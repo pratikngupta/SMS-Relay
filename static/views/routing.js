@@ -10,14 +10,16 @@ import { CATEGORY_META } from "../lib/categories.js?v=14";
 
 export async function loadForwarding() {
   try {
-    const [types, channels, rules] = await Promise.all([
+    const [types, channels, rules, contactGroups] = await Promise.all([
       Object.keys(state.channelTypes).length ? state.channelTypes : api("/channel-types"),
       api("/channels"),
       api("/rules"),
+      api("/contact-groups"),
     ]);
     state.channelTypes = types;
     state.channels = channels;
     state.rules = rules;
+    state.contactGroups = contactGroups;
     // Rules and channels have just changed, so a remembered preview route may point at wiring
     // that no longer exists; replaying it would dim every wire on the next redraw.
     lastPreview = null;
@@ -41,8 +43,20 @@ export function describeRule(r) {
   const when = conds.length ? `When ${listJoin(conds)}` : "Every SMS";
   const then = r.action === "drop"
     ? "keep it in the inbox only"
-    : `send to ${listJoin(r.channel_ids.map((id) => `<b>${escapeHtml(channelName(id))}</b>`))}`;
+    : `send to ${listJoin(r.channel_ids.map((id) => `<b>${escapeHtml(channelName(id))}</b>`))}${emailGroupNote(r)}`;
   return `${when}, ${then}.`;
+}
+
+// The rule card's faint "· Cc: Family" note: which contacts groups this rule puts on each
+// email role. Empty roles say nothing, so a rule that relies on the channel's own recipients
+// reads exactly as it did before groups existed.
+function emailGroupNote(r) {
+  const parts = [];
+  for (const [label, ids] of [["To", r.email_to_group_ids], ["Cc", r.email_cc_group_ids], ["Bcc", r.email_bcc_group_ids]]) {
+    const names = (ids || []).map((id) => state.contactGroups.find((g) => g.id === id)?.name).filter(Boolean);
+    if (names.length) parts.push(`${label}: ${names.map(escapeHtml).join(", ")}`);
+  }
+  return parts.length ? ` <span class="faint">· ${parts.join(", ")}</span>` : "";
 }
 
 // The last "Try a message" route: a flow redraw throws away the wires, so a live highlight is
@@ -317,14 +331,28 @@ export function ruleModal(rule = null) {
             <label><input type="checkbox" name="channel" value="${escapeHtml(c.id)}" ${r.channel_ids.includes(String(c.id)) ? "checked" : ""} ${c.builtin && !c.enabled ? "disabled" : ""}>${escapeHtml(c.name)}${c.enabled ? "" : ' <span class="faint">(off)</span>'}</label>`).join("")}
           </div>
         </div>
+        <div class="field" id="ruleEmailGroups"><span>Email groups</span>
+          <p class="help">Only applies when this rule sends to an Email channel. Leave a role empty to use the channel's own recipients.</p>
+          ${state.contactGroups.length ? [["To", "to_group", r.email_to_group_ids], ["Cc", "cc_group", r.email_cc_group_ids], ["Bcc", "bcc_group", r.email_bcc_group_ids]].map(([label, name, selected]) => `
+          <div class="role-row">
+            <span class="faint">${label}</span>
+            <div class="check-list">${state.contactGroups.map((g) => `
+              <label><input type="checkbox" name="${name}" value="${g.id}" ${(selected || []).map(String).includes(String(g.id)) ? "checked" : ""}>${escapeHtml(g.name)} <span class="faint">(${g.member_count})</span></label>`).join("")}
+            </div>
+          </div>`).join("") : '<p class="help">No groups yet — create them on the Contacts page.</p>'}
+        </div>
         <label class="switch field"><input type="checkbox" name="enabled" ${r.enabled ? "checked" : ""}><span>Rule is on</span></label>
       </div>
       <div class="modal-foot"><span class="inline-status" id="ruleStatus" role="status"></span><button class="btn" value="cancel" formmethod="dialog" formnovalidate>Cancel</button><button class="btn primary" type="submit">${rule ? "Save rule" : "Add rule"}</button></div>
     </form>`;
   const form = $("#ruleForm");
-  const toggleChannels = () => { $("#ruleChannels").hidden = form.elements.action.value === "drop"; };
-  toggleChannels();
-  for (const radio of form.elements.action) radio.addEventListener("change", toggleChannels);
+  const toggleAction = () => {
+    const drop = form.elements.action.value === "drop";
+    $("#ruleChannels").hidden = drop;
+    $("#ruleEmailGroups").hidden = drop;
+  };
+  toggleAction();
+  for (const radio of form.elements.action) radio.addEventListener("change", toggleAction);
   form.addEventListener("submit", async (event) => {
     // X and Cancel are formmethod="dialog" submissions: let the dialog close instead of saving.
     if (event.submitter && event.submitter.formMethod === "dialog") return;
@@ -338,6 +366,9 @@ export function ruleModal(rule = null) {
       otp_only: form.elements.otp_only.checked,
       action: form.elements.action.value,
       channel_ids: $$('input[name="channel"]:checked', form).map((c) => c.value),
+      email_to_group_ids: $$('input[name="to_group"]:checked', form).map((i) => Number(i.value)),
+      email_cc_group_ids: $$('input[name="cc_group"]:checked', form).map((i) => Number(i.value)),
+      email_bcc_group_ids: $$('input[name="bcc_group"]:checked', form).map((i) => Number(i.value)),
     };
     try {
       await api(rule ? `/rules/${rule.id}` : "/rules", { method: rule ? "PUT" : "POST", body });

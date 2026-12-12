@@ -115,21 +115,23 @@ sqlite3 sms_archive.db "INSERT INTO deliveries (message_id, channel, status, err
 # "battery" is the metric key in app/watch.py:WATCH_METRICS, not the heartbeat field name.
 post /dashboard/api/watch-rules '{"name": "Low battery", "device": null, "metric": "battery", "operator": "below", "threshold": 20, "require_not_charging": false, "channels": [], "repeat_minutes": 0, "notify_recovery": true, "enabled": true}' >/dev/null
 
+# One contact and one group so the Contacts screen and the rule editor's group pickers have
+# something real to render. The local peer is trusted for dashboard APIs and post() already
+# sends the CSRF header, so no admin token is needed here. Created before the rules because
+# the first rule references the group.
+contact_id=$(post /dashboard/api/contacts '{"name": "Ada Contact", "email": "ada@example.com"}' \
+  | sed -E 's/^\{"id":([0-9]+).*/\1/')
+group_id=$(post /dashboard/api/contact-groups "{\"name\": \"Family\", \"member_ids\": [$contact_id]}" \
+  | sed -E 's/^\{"id\":([0-9]+).*/\1/')
+
 # Three forwarding rules so the routing diagram has wires to draw: one pinned to the first
 # seeded phone, one with no phone filter, and one pinned to a phone that never checks in — the
 # case where the rule can never fire. A forward rule needs at least one channel, so each points
 # at the built-in Email channel, which is never set up in a throwaway copy and therefore sends
-# nothing.
-post /dashboard/api/rules '{"name": "Bank codes", "enabled": true, "match_sender": "HDFC", "match_body": "", "match_device": "Samsung Galaxy S22", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 0}' >/dev/null
+# nothing. The first rule also carries the Family group on Cc, so the rule editor's pickers
+# and the rule list's group tag have a checked state to render.
+post /dashboard/api/rules '{"name": "Bank codes", "enabled": true, "match_sender": "HDFC", "match_body": "", "match_device": "Samsung Galaxy S22", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "email_cc_group_ids": ['"$group_id"'], "position": 0}' >/dev/null
 post /dashboard/api/rules '{"name": "Everything else", "enabled": true, "match_sender": "", "match_body": "", "match_device": "", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 1}' >/dev/null
 post /dashboard/api/rules '{"name": "Old phone rule", "enabled": true, "match_sender": "", "match_body": "", "match_device": "Ghost Phone", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 2}' >/dev/null
-
-# One contact and one group so the Contacts screen and the rule editor's group pickers have
-# something real to render. The local peer is trusted for dashboard APIs and post() already
-# sends the CSRF header, so no admin token is needed here.
-contact_id=$(post /dashboard/api/contacts '{"name": "Ada Contact", "email": "ada@example.com"}' \
-  | sed -E 's/^\{"id":([0-9]+).*/\1/')
-group_id=$(post /dashboard/api/contact-groups "{\"name\": \"Family\", \"member_ids\": [$contact_id]}" \
-  | sed -E 's/^\{"id":([0-9]+).*/\1/')
 
 echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule, 3 rules, contact $contact_id, group $group_id"

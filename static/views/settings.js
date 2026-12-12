@@ -1,4 +1,4 @@
-import { $, $$, icon } from "../lib/dom.js?v=14";
+import { $, $$ } from "../lib/dom.js?v=14";
 import { storage } from "../lib/util.js?v=14";
 import { api, copyText, toastError, webhookUrl } from "../lib/http.js?v=14";
 import { state } from "../lib/state.js?v=14";
@@ -81,9 +81,11 @@ export function renderNotifyState() {
   const supported = "Notification" in window;
   const enabled = storage("smsRelayNotify") === "1" && supported && Notification.permission === "granted";
   $("#notifyBtn").querySelector("span").textContent = enabled ? "Turn off" : "Turn on";
-  $("#notifyStatus").textContent = !supported ? "This browser doesn't support notifications."
-    : Notification.permission === "denied" ? "Notifications are blocked in this browser's site settings."
-      : enabled ? "On. You'll get a notification when this tab is in the background." : "";
+  let status = "";
+  if (!supported) status = "This browser doesn't support notifications.";
+  else if (Notification.permission === "denied") status = "Notifications are blocked in this browser's site settings.";
+  else if (enabled) status = "On. You'll get a notification when this tab is in the background.";
+  $("#notifyStatus").textContent = status;
 }
 
 $("#notifyBtn").addEventListener("click", async () => {

@@ -598,6 +598,7 @@ dialog.modal::backdrop { background: rgba(14, 21, 36, 0.5); }
 .check-list { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-sm); }
 .check-list label { display: flex; align-items: center; gap: 9px; }
 .check-list input, .radio-row input { accent-color: var(--air-blue); }
+.role-row { display: grid; gap: 6px; margin-top: 10px; }
 .radio-row { display: flex; gap: 18px; flex-wrap: wrap; }
 .radio-row label { display: flex; align-items: center; gap: 7px; }
 kbd { font: 600 var(--t-sm)/1 var(--code); border: 1px solid var(--rule); border-radius: 4px; padding: 2px 6px; background: var(--sheet-2); }

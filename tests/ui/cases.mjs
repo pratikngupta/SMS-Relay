@@ -28,6 +28,13 @@ export const cases = [
   // dashboard API); the lists are filled by JS, so this also proves contacts.js loaded.
   { name: "contacts-loads", view: "contacts",
     check: 'document.querySelector("#contactList").textContent.includes("Ada Contact") && document.querySelector("#groupList").textContent.includes("Family")' },
+  // The rule editor's group pickers: the seeded "Bank codes" rule carries the Family group on
+  // Cc, so opening its editor must show the checked box; the rule list must say so too.
+  { name: "rule-editor-email-groups", view: "rules",
+    setup: "document.querySelector('[data-edit-rule]').click()",
+    check: 'const f = document.querySelector("#ruleForm"); !!f && !!f.querySelector("#ruleEmailGroups") && !!f.querySelector(\'input[name="cc_group"]:checked\') && f.textContent.includes("Family")' },
+  { name: "rule-list-shows-group-tag", view: "rules",
+    check: 'document.querySelector("#ruleList").textContent.includes("Cc: Family")' },
   { name: "seed-watch-meta", view: "rules", check: '!!document.querySelector(".watch-meta")' },
   { name: "seed-sort-rule", view: "rules", check: '!!document.querySelector(".sort-rule")' },
   // Routing wires, keyed by the order /dashboard/api/devices lists phones (most recently seen

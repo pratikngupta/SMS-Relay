@@ -1,7 +1,7 @@
 import { lineChart } from "../charts.js?v=14";
 import { dayFmt, duration, escapeHtml, fullFmt, timeFmt, timeTag } from "../lib/format.js?v=14";
 import { $, $$, icon } from "../lib/dom.js?v=14";
-import { debounce, storage } from "../lib/util.js?v=14";
+import { debounce } from "../lib/util.js?v=14";
 import { api, toastError, webhookUrl } from "../lib/http.js?v=14";
 import { confirmDialog } from "../lib/modal.js?v=14";
 import { currentDevice, state } from "../lib/state.js?v=14";
