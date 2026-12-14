@@ -39,6 +39,11 @@ export const cases = [
   // answer "who actually gets this" without opening the editor.
   { name: "rule-list-shows-group-member-emails", view: "rules",
     check: 'document.querySelector("#ruleList").textContent.includes("Cc: Family") && document.querySelector("#ruleList").textContent.includes("ada@example.com")' },
+  // A rule that puts a contact group on To gets its own destination card in the Channels column —
+  // the channel name, the group, and the members' addresses — and its wire runs to that card
+  // instead of to the generic Email channel, so the diagram shows the recipients it really uses.
+  { name: "rule-email-group-gets-a-channel-card", view: "rules",
+    check: "(() => { const card = [...document.querySelectorAll('#channelList .group-node')].find((n) => n.textContent.includes('Family')); if (!card) return false; const wires = [...document.querySelectorAll('#flowWires path')]; const incoming = wires.find((p) => p.dataset.to === card.dataset.node); if (!incoming) return false; const ruleAlsoToEmail = wires.some((p) => p.dataset.from === incoming.dataset.from && p.dataset.to === 'ch-email'); return card.textContent.includes('Email (Settings)') && card.textContent.includes('sends email to Family contact group') && card.textContent.includes('ada@example.com') && !ruleAlsoToEmail; })()" },
   { name: "seed-watch-meta", view: "rules", check: '!!document.querySelector(".watch-meta")' },
   { name: "seed-sort-rule", view: "rules", check: '!!document.querySelector(".sort-rule")' },
   // Routing wires, keyed by the order /dashboard/api/devices lists phones (most recently seen
@@ -55,7 +60,9 @@ export const cases = [
   { name: "fallback-wires-from-all", view: "rules", devices: 2,
     check: "document.querySelectorAll('#flowWires path[data-to=\"fallback\"]').length === 2" },
   // The preview highlight uses the same wire keys: only the phone the SMS came from lights up.
-  { name: "preview-lights-the-matching-phone", view: "rules", devices: 2,
+  // The setup chains an async preview request, so it declares the settle it needs to land — the
+  // 600 ms default only covers a plain repaint, and the flow now carries contact-group cards too.
+  { name: "preview-lights-the-matching-phone", view: "rules", devices: 2, settle: 1500,
     setup: "const form = document.querySelector('#previewForm'); form.elements.sender.value = 'HDFC Bank'; form.elements.message.value = 'Your OTP is 12345'; form.elements.device_name.value = 'Samsung Galaxy S22'; form.requestSubmit()",
     check: "[...document.querySelectorAll('#flowWires path.lit')].map(p => `${p.dataset.from}>${p.dataset.to}`).join() === 'src-0>rule-1,rule-1>ch-email'" },
   // With no phone registered at all the flow still emits the "Your phone" placeholder source,
@@ -283,5 +290,5 @@ export const cases = [
   // rule's keys, and every wire that is not one of them gets dimmed.
   { name: "deleted-rule-clears-the-preview-highlight", view: "rules", devices: 2, settle: 1500,
     setup: "document.querySelector('#previewForm').elements.sender.value = 'HDFC Bank'; document.querySelector('#previewForm').elements.message.value = 'Your OTP is 12345'; document.querySelector('#previewForm').elements.device_name.value = 'Samsung Galaxy S22'; document.querySelector('#previewForm').requestSubmit(); setTimeout(() => { document.querySelector('#ruleList .rule-node [data-delete-rule]').click(); document.querySelector('#modal .btn.primary').click(); setTimeout(() => " + beat("Nexus One") + ", 400); }, 250)",
-    check: "document.querySelectorAll('#ruleList .rule-node').length === 2 && document.querySelectorAll('#flowSource .source-node').length === 3 && document.querySelectorAll('#flowWires path').length > 0 && document.querySelectorAll('#flowWires path.dim').length === 0" },
+    check: "document.querySelectorAll('#ruleList .rule-node').length === 3 && document.querySelectorAll('#flowSource .source-node').length === 3 && document.querySelectorAll('#flowWires path').length > 0 && document.querySelectorAll('#flowWires path.dim').length === 0" },
 ];

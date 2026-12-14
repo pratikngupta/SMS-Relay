@@ -478,6 +478,9 @@ figcaption { color: var(--ink-2); font-weight: 600; margin-bottom: 6px; }
 .channel-node.off .channel-glyph { background: var(--sheet-2); color: var(--ink-3); }
 .channel-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-sub { color: var(--ink-2); font-size: var(--t-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The member addresses a contact-group destination card delivers to. Wraps instead of eliding so
+   a long group never hides recipients; kept faint so the group name and role stay the focus. */
+.channel-members { grid-column: 2; margin-top: 2px; color: var(--ink-3); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .channel-tags { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--ink-3); font-size: 12px; }
 .channel-tags .tag-default { color: var(--air-blue); font-weight: 650; }
 .channel-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -682,7 +685,7 @@ kbd { font: 600 var(--t-sm)/1 var(--code); border: 1px solid var(--rule); border
   .rule-node, .channel-node, .sort-rule { grid-template-columns: minmax(0, 1fr); }
   /* Collapsing the channel node to one track leaves its tags and actions hanging in a column
      that no longer exists — that conjures an implicit second one. */
-  .channel-tags, .channel-actions { grid-column: 1; }
+  .channel-tags, .channel-actions, .channel-members { grid-column: 1; }
   .try-fields, .field-row { grid-template-columns: minmax(0, 1fr); }
   .rule-block { margin-top: 22px; padding: 18px 0 26px; }
   .reading { grid-template-columns: 100px minmax(0, 1fr) auto; gap: 8px; }

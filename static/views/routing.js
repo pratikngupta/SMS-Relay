@@ -1,12 +1,12 @@
-import { escapeHtml, listJoin } from "../lib/format.js?v=15";
-import { $, $$, icon } from "../lib/dom.js?v=15";
-import { debounce } from "../lib/util.js?v=15";
-import { api, toast, toastError } from "../lib/http.js?v=15";
-import { confirmDialog } from "../lib/modal.js?v=15";
-import { go, multiPhone, state } from "../lib/state.js?v=15";
-import { statusLabel } from "../lib/devices.js?v=15";
-import { CHANNEL_GLYPH, channelName, stripMask } from "../lib/channels.js?v=15";
-import { CATEGORY_META } from "../lib/categories.js?v=15";
+import { escapeHtml, listJoin } from "../lib/format.js?v=16";
+import { $, $$, icon } from "../lib/dom.js?v=16";
+import { debounce } from "../lib/util.js?v=16";
+import { api, toast, toastError } from "../lib/http.js?v=16";
+import { confirmDialog } from "../lib/modal.js?v=16";
+import { go, multiPhone, state } from "../lib/state.js?v=16";
+import { statusLabel } from "../lib/devices.js?v=16";
+import { CHANNEL_GLYPH, channelName, stripMask } from "../lib/channels.js?v=16";
+import { CATEGORY_META } from "../lib/categories.js?v=16";
 
 export async function loadForwarding() {
   try {
@@ -67,6 +67,56 @@ function emailGroupNote(r) {
   return parts.length ? ` <span class="faint">· ${parts.join(", ")}</span>` : "";
 }
 
+// The contact groups a rule's To override delivers mail to — and only those. The To list is what
+// replaces an email channel's default recipients, so it is what turns "send to Email" into "send
+// to this group": the one change that makes a group a distinct destination worth its own card and
+// its own wire. Cc/Bcc add recipients on top of the defaults instead of replacing them, so they
+// stay on the rule card's note rather than rewiring the flow. As on the backend, a group only
+// counts when it resolves to at least one address (email_channel_with_groups rewrites a role only
+// when a group has members), so a card is never drawn for a group that would receive nothing.
+function ruleEmailGroups(rule) {
+  if (!rule || rule.action !== "forward") return null;
+  const emailChannels = state.channels.filter((c) => c.type === "email");
+  const targets = emailChannels.filter((c) => rule.channel_ids.map(String).includes(String(c.id)));
+  if (!targets.length) return null;
+  const groups = [];
+  const seen = new Set();
+  for (const gid of rule.email_to_group_ids || []) {
+    const group = state.contactGroups.find((g) => String(g.id) === String(gid));
+    if (!group || seen.has(String(gid))) continue;
+    const emails = (group.members || []).map((m) => m.email).filter(Boolean);
+    if (!emails.length) continue;
+    seen.add(String(gid));
+    groups.push(group);
+  }
+  if (!groups.length) return null;
+  return { groups, emailOn: targets.some((c) => c.enabled), channelName: (targets.find((c) => c.builtin) || targets[0]).name };
+}
+
+// One destination card per contact group, deduped across every rule that feeds it. A card is "on"
+// when at least one feeding rule is enabled and reaches an enabled email channel. Their rules wire
+// to these cards directly (drawWires) in place of the generic email channel, so the Channels
+// column shows the recipients a rule really uses rather than the channel's own defaults.
+function emailGroupDestinations() {
+  const byGroup = new Map();
+  for (const rule of state.rules) {
+    const res = ruleEmailGroups(rule);
+    if (!res) continue;
+    for (const group of res.groups) {
+      const key = String(group.id);
+      const entry = byGroup.get(key);
+      if (entry) entry.on = entry.on || (rule.enabled && res.emailOn);
+      else byGroup.set(key, {
+        group,
+        emails: (group.members || []).map((m) => m.email).filter(Boolean),
+        on: rule.enabled && res.emailOn,
+        channelName: res.channelName,
+      });
+    }
+  }
+  return [...byGroup.values()];
+}
+
 // The last "Try a message" route: a flow redraw throws away the wires, so a live highlight is
 // re-applied to the new ones instead of silently disappearing.
 let lastPreview = null;
@@ -95,6 +145,15 @@ export function renderRoutingFlow() {
     </li>`).join("") || '<li class="faint">No rules yet. Everything goes to your default channels.</li>';
 
   const hasDrop = state.rules.some((r) => r.action === "drop");
+  // A rule that emails a contact group instead of the channel defaults gets its own destination
+  // card here, so the Channels column shows where the rule really sends — not just the channel.
+  const groupCards = emailGroupDestinations().map(({ group, emails, on, channelName }) => `
+    <div class="node channel-node group-node${on ? "" : " off"}" data-node="eg-${escapeHtml(group.id)}">
+      <span class="channel-glyph" aria-hidden="true">${escapeHtml(CHANNEL_GLYPH.email || "?")}</span>
+      <span class="channel-name">${escapeHtml(channelName)}</span>
+      <span class="channel-sub">sends email to ${escapeHtml(group.name)} contact group</span>
+      <div class="channel-members">${emails.map(escapeHtml).join(", ")}</div>
+    </div>`).join("");
   $("#channelList").innerHTML = state.channels.map((c) => {
     const type = state.channelTypes[c.type]?.label || c.type;
     const subtitle = c.builtin ? (c.config.to || "Add recipients in Settings") : type;
@@ -114,7 +173,7 @@ export function renderRoutingFlow() {
         <div class="channel-tags">${tags}</div>
         <div class="channel-actions">${actions}</div>
       </div>`;
-  }).join("") + (hasDrop ? `<div class="node sink-node" data-node="sink">${icon("archive")}Inbox only, not sent anywhere</div>` : "");
+  }).join("") + groupCards + (hasDrop ? `<div class="node sink-node" data-node="sink">${icon("archive")}Inbox only, not sent anywhere</div>` : "");
 
   requestAnimationFrame(() => {
     drawWires();
@@ -154,10 +213,20 @@ export function drawWires() {
     wires.push(`<path data-from="${escapeHtml(fromKey)}" data-to="${escapeHtml(toKey)}" class="${off ? "off" : ""}" d="M${p.x},${p.y} C${p.x + dx},${p.y} ${q.x - dx},${q.y} ${q.x},${q.y}"/>`);
   };
   const channelOn = (id) => state.channels.find((c) => String(c.id) === String(id))?.enabled;
+  const emailChannelIds = new Set(state.channels.filter((c) => c.type === "email").map((c) => String(c.id)));
   for (const r of state.rules) {
     for (const key of sourcesFor(r)) link(key, `rule-${r.id}`, !r.enabled);
-    if (r.action === "drop") link(`rule-${r.id}`, "sink", !r.enabled);
-    else for (const id of r.channel_ids) link(`rule-${r.id}`, `ch-${id}`, !r.enabled || !channelOn(id));
+    if (r.action === "drop") { link(`rule-${r.id}`, "sink", !r.enabled); continue; }
+    // A rule that overrides email recipients wires to each contact-group destination card instead
+    // of the generic email channel it would otherwise deliver through.
+    const emailGroups = ruleEmailGroups(r);
+    for (const id of r.channel_ids) {
+      if (emailGroups && emailChannelIds.has(String(id))) continue;
+      link(`rule-${r.id}`, `ch-${id}`, !r.enabled || !channelOn(id));
+    }
+    if (emailGroups) {
+      for (const g of emailGroups.groups) link(`rule-${r.id}`, `eg-${g.id}`, !r.enabled || !emailGroups.emailOn);
+    }
   }
   for (const key of sourcesFor(null)) link(key, "fallback", false);
   for (const c of state.channels) {
@@ -173,7 +242,18 @@ export function highlightRoute(result) {
   const flow = $("#flow");
   for (const n of $$(".node.lit", flow)) n.classList.remove("lit");
   const start = result.rule ? `rule-${result.rule.id}` : "fallback";
-  const ends = result.rule?.action === "drop" ? ["sink"] : result.channel_ids.map((id) => `ch-${id}`);
+  // Light the contact-group destination cards a firing rule really delivers to, not the generic
+  // email channel it overrides. The preview result only carries the rule id, so look the full rule
+  // (with its group overrides) up in state.
+  const fullRule = result.rule ? state.rules.find((r) => r.id === result.rule.id) : null;
+  const emailGroups = ruleEmailGroups(fullRule);
+  const emailChannelIds = new Set(state.channels.filter((c) => c.type === "email").map((c) => String(c.id)));
+  let ends;
+  if (result.rule?.action === "drop") ends = ["sink"];
+  else {
+    ends = result.channel_ids.filter((id) => !(emailGroups && emailChannelIds.has(String(id)))).map((id) => `ch-${id}`);
+    if (emailGroups) ends.push(...emailGroups.groups.map((g) => `eg-${g.id}`));
+  }
   // Only the phones that can actually feed the rule light up, using the same keys the wires
   // were drawn with.
   const sources = sourcesFor(result.rule);

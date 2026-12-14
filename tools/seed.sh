@@ -124,14 +124,17 @@ contact_id=$(post /dashboard/api/contacts '{"name": "Ada Contact", "email": "ada
 group_id=$(post /dashboard/api/contact-groups "{\"name\": \"Family\", \"member_ids\": [$contact_id]}" \
   | sed -E 's/^\{"id\":([0-9]+).*/\1/')
 
-# Three forwarding rules so the routing diagram has wires to draw: one pinned to the first
+# Forwarding rules so the routing diagram has wires to draw: one pinned to the first
 # seeded phone, one with no phone filter, and one pinned to a phone that never checks in — the
 # case where the rule can never fire. A forward rule needs at least one channel, so each points
 # at the built-in Email channel, which is never set up in a throwaway copy and therefore sends
 # nothing. The first rule also carries the Family group on Cc, so the rule editor's pickers
-# and the rule list's group tag have a checked state to render.
+# and the rule list's group tag have a checked state to render. The fourth puts Family on To —
+# the override that replaces a channel's default recipients — so the diagram gets a contact-group
+# destination card, wired to that rule in place of the generic Email channel.
 post /dashboard/api/rules '{"name": "Bank codes", "enabled": true, "match_sender": "HDFC", "match_body": "", "match_device": "Samsung Galaxy S22", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "email_cc_group_ids": ['"$group_id"'], "position": 0}' >/dev/null
 post /dashboard/api/rules '{"name": "Everything else", "enabled": true, "match_sender": "", "match_body": "", "match_device": "", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 1}' >/dev/null
 post /dashboard/api/rules '{"name": "Old phone rule", "enabled": true, "match_sender": "", "match_body": "", "match_device": "Ghost Phone", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "position": 2}' >/dev/null
+post /dashboard/api/rules '{"name": "Paytm alerts", "enabled": true, "match_sender": "Paytm", "match_body": "", "match_device": "", "otp_only": false, "action": "forward", "channel_ids": ["email"], "match_category": "", "email_to_group_ids": ['"$group_id"'], "position": 3}' >/dev/null
 
-echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule, 3 rules, contact $contact_id, group $group_id"
+echo "seed: $DEVICES phone(s), 4 messages (first id $first_id), 1 watch rule, 1 sorting rule, 4 rules, contact $contact_id, group $group_id"

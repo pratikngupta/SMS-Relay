@@ -1,6 +1,6 @@
-import { escapeHtml } from "./format.js?v=15";
-import { $ } from "./dom.js?v=15";
-import { state } from "./state.js?v=15";
+import { escapeHtml } from "./format.js?v=16";
+import { $ } from "./dom.js?v=16";
+import { state } from "./state.js?v=16";
 
 export function showLogin(detail) {
   const options = typeof detail === "object" && detail ? detail : {};

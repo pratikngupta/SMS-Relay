@@ -1,16 +1,16 @@
-import { setLive } from "./dom.js?v=15";
-import { API, api, copyText, toast } from "./http.js?v=15";
-import { currentDevice, state } from "./state.js?v=15";
-import { loadStats, loadStatsSoon } from "./stats.js?v=15";
-import { loadDevices, loadStripHistorySoon, renderDeviceOptions, renderPhoneStrip } from "./devices.js?v=15";
-import { loadCategoriesSoon } from "./categories.js?v=15";
-import { loadAlertsSoon } from "./alerts.js?v=15";
-import { refreshCounts, renderThread, scheduleMarkRead } from "../views/inbox.js?v=15";
-import { loadCodes, renderCodeHero } from "../views/code-hero.js?v=15";
-import { loadHistory, loadHistorySoon, renderPhone } from "../views/phone.js?v=15";
-import { renderRoutingFlow } from "../views/routing.js?v=15";
-import { renderLogs } from "../views/activity.js?v=15";
-import { desktopNotify } from "../views/settings.js?v=15";
+import { setLive } from "./dom.js?v=16";
+import { API, api, copyText, toast } from "./http.js?v=16";
+import { currentDevice, state } from "./state.js?v=16";
+import { loadStats, loadStatsSoon } from "./stats.js?v=16";
+import { loadDevices, loadStripHistorySoon, renderDeviceOptions, renderPhoneStrip } from "./devices.js?v=16";
+import { loadCategoriesSoon } from "./categories.js?v=16";
+import { loadAlertsSoon } from "./alerts.js?v=16";
+import { refreshCounts, renderThread, scheduleMarkRead } from "../views/inbox.js?v=16";
+import { loadCodes, renderCodeHero } from "../views/code-hero.js?v=16";
+import { loadHistory, loadHistorySoon, renderPhone } from "../views/phone.js?v=16";
+import { renderRoutingFlow } from "../views/routing.js?v=16";
+import { renderLogs } from "../views/activity.js?v=16";
+import { desktopNotify } from "../views/settings.js?v=16";
 
 export let source = null;
 

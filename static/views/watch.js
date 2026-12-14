@@ -1,4 +1,4 @@
-import { $, $$ } from "../lib/dom.js?v=15";
+import { $, $$ } from "../lib/dom.js?v=16";
 
 // Build a DOM node without innerHTML: every user value is set via textContent/.value, so
 // template markup can never carry unescaped content.
@@ -37,11 +37,11 @@ function selectWithOptions(name, options, selected) {
   }
   return select;
 }
-import { api, toast, toastError } from "../lib/http.js?v=15";
-import { confirmDialog } from "../lib/modal.js?v=15";
-import { CATEGORY_KEYS, CATEGORY_META, loadCategories } from "../lib/categories.js?v=15";
-import { loadAlerts } from "../lib/alerts.js?v=15";
-import { state } from "../lib/state.js?v=15";
+import { api, toast, toastError } from "../lib/http.js?v=16";
+import { confirmDialog } from "../lib/modal.js?v=16";
+import { CATEGORY_KEYS, CATEGORY_META, loadCategories } from "../lib/categories.js?v=16";
+import { loadAlerts } from "../lib/alerts.js?v=16";
+import { state } from "../lib/state.js?v=16";
 
 export function watchBody(form) {
   return {
