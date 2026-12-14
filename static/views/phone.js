@@ -1,12 +1,12 @@
-import { lineChart } from "../charts.js?v=14";
-import { dayFmt, duration, escapeHtml, fullFmt, timeFmt, timeTag } from "../lib/format.js?v=14";
-import { $, $$, icon } from "../lib/dom.js?v=14";
-import { debounce } from "../lib/util.js?v=14";
-import { api, toastError, webhookUrl } from "../lib/http.js?v=14";
-import { confirmDialog } from "../lib/modal.js?v=14";
-import { currentDevice, state } from "../lib/state.js?v=14";
-import { loadStats } from "../lib/stats.js?v=14";
-import { loadDevices, phoneSwitcher, statusPill } from "../lib/devices.js?v=14";
+import { lineChart } from "../charts.js?v=15";
+import { dayFmt, duration, escapeHtml, fullFmt, timeFmt, timeTag } from "../lib/format.js?v=15";
+import { $, $$, icon } from "../lib/dom.js?v=15";
+import { debounce } from "../lib/util.js?v=15";
+import { api, toastError, webhookUrl } from "../lib/http.js?v=15";
+import { confirmDialog } from "../lib/modal.js?v=15";
+import { currentDevice, state } from "../lib/state.js?v=15";
+import { loadStats } from "../lib/stats.js?v=15";
+import { loadDevices, phoneSwitcher, statusPill } from "../lib/devices.js?v=15";
 
 export function renderPhone() {
   const view = $("#phoneView");

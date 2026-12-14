@@ -1,7 +1,7 @@
-import { $ } from "./dom.js?v=14";
-import { debounce } from "./util.js?v=14";
-import { api, toastError } from "./http.js?v=14";
-import { state } from "./state.js?v=14";
+import { $ } from "./dom.js?v=15";
+import { debounce } from "./util.js?v=15";
+import { api, toastError } from "./http.js?v=15";
+import { state } from "./state.js?v=15";
 
 export const CATEGORY_META = {
   "important-otp": { label: "Important — OTP", icon: "shield", tone: "attention" },

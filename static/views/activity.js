@@ -1,8 +1,8 @@
-import { clockFmt, escapeHtml, fullTime, longDayFmt } from "../lib/format.js?v=14";
-import { $, $$ } from "../lib/dom.js?v=14";
-import { debounce } from "../lib/util.js?v=14";
-import { api, toastError } from "../lib/http.js?v=14";
-import { state } from "../lib/state.js?v=14";
+import { clockFmt, escapeHtml, fullTime, longDayFmt } from "../lib/format.js?v=15";
+import { $, $$ } from "../lib/dom.js?v=15";
+import { debounce } from "../lib/util.js?v=15";
+import { api, toastError } from "../lib/http.js?v=15";
+import { state } from "../lib/state.js?v=15";
 
 export async function loadLogs() {
   try {

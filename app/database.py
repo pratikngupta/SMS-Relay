@@ -825,13 +825,31 @@ def delete_contact(settings: Settings, contact_id: int) -> bool:
 
 
 def list_contact_groups(settings: Settings) -> list[dict]:
+    """Every group with its member count and members.
+
+    Members ride along so the Rules screen can show who a rule's group actually delivers to in
+    the same round trip that loads the groups — a second per-group fetch would open a window in
+    which the flow redraws with half the data (the SSE device handler re-renders on its own).
+    """
     with connect(settings) as conn:
         rows = conn.execute("SELECT id, name, created_at FROM contact_groups ORDER BY name COLLATE NOCASE, id").fetchall()
         counts = conn.execute(
             "SELECT group_id, COUNT(*) AS n FROM contact_group_members GROUP BY group_id"
         ).fetchall()
+        member_rows = conn.execute(
+            "SELECT m.group_id AS group_id, c.id, c.name, c.email FROM contacts c "
+            "JOIN contact_group_members m ON m.contact_id = c.id "
+            "ORDER BY c.name COLLATE NOCASE, c.id"
+        ).fetchall()
     by_id = {row["group_id"]: row["n"] for row in counts}
-    return [_contact_group_row(row, member_count=by_id.get(row["id"], 0)) for row in rows]
+    members_by_group: dict[int, list[dict]] = {}
+    for member in member_rows:
+        members_by_group.setdefault(member["group_id"], []).append(_contact_row(member))
+    return [
+        _contact_group_row(row, member_count=by_id.get(row["id"], 0),
+                           members=members_by_group.get(row["id"], []))
+        for row in rows
+    ]
 
 
 def get_contact_group(settings: Settings, group_id: int) -> dict | None:

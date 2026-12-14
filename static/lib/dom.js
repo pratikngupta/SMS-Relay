@@ -1,4 +1,4 @@
-import { relTime } from "./format.js?v=14";
+import { relTime } from "./format.js?v=15";
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 

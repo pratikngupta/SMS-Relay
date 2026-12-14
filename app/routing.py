@@ -189,6 +189,34 @@ def email_channel_with_groups(settings: Settings, channel: dict, rule: dict | No
             merged["config"][config_key] = addresses
     return merged
 
+
+def rule_email_recipients(settings: Settings, decision: dict) -> list[dict]:
+    """Who actually receives each email channel under a firing rule, per role.
+
+    Reuses email_channel_with_groups so the preview shows exactly what dispatch will send to.
+    Empty when no email channel's recipients change: the channels' own recipients stand.
+    """
+    if not decision.get("rule") or decision["rule"].get("action") != "forward":
+        return []
+    rule = next((r for r in list_rules(settings) if r["id"] == decision["rule"]["id"]), None)
+    if not rule:
+        return []
+    by_id = {str(c["id"]): c for c in list_channels(settings) if c["enabled"]}
+    by_id[BUILTIN_EMAIL_ID] = builtin_email_channel(settings)
+    out: list[dict] = []
+    for cid in decision["channel_ids"]:
+        channel = by_id.get(str(cid))
+        if not channel or channel.get("type") != "email":
+            continue
+        merged = email_channel_with_groups(settings, channel, rule)
+        if merged["config"] == channel["config"]:
+            continue
+        out.append({"channel": channel["name"],
+                    "to": merged["config"].get("to"),
+                    "cc": merged["config"].get("cc"),
+                    "bcc": merged["config"].get("bcc")})
+    return out
+
 def send_to_channel(settings: Settings, channel: dict, notification: channel_senders.Notification) -> tuple[bool, str | None]:
     return channel_senders.send(settings, channel["type"], channel["config"], notification)
 

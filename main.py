@@ -35,6 +35,7 @@ from app.routing import (
     pattern_is_too_slow,
     resolve_channels,
     resolve_destinations,
+    rule_email_recipients,
     send_alert,
     send_to_channel,
 )
@@ -1580,6 +1581,9 @@ def preview_rules(payload: PreviewPayload, _: DashboardUser):
     return {
         **decision,
         "channels": [names.get(c, c) for c in decision["channel_ids"]],
+        # Who each email channel would actually receive it under the rule's group overrides,
+        # so the UI can show the real recipients instead of the channels' defaults.
+        "email_recipients": rule_email_recipients(settings, decision),
         "category_label": CATEGORY_LABELS.get(decision.get("category") or "", "Unsorted"),
     }
 

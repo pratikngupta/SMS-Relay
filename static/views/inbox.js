@@ -1,11 +1,11 @@
-import { clockFmt, dayFmt, escapeHtml, fullTime, listJoin, timeTag } from "../lib/format.js?v=14";
-import { $, $$, icon } from "../lib/dom.js?v=14";
-import { debounce } from "../lib/util.js?v=14";
-import { API, api, copyText, toast, toastError } from "../lib/http.js?v=14";
-import { confirmDialog } from "../lib/modal.js?v=14";
-import { PAGE_SIZE, multiPhone, state } from "../lib/state.js?v=14";
-import { loadStats } from "../lib/stats.js?v=14";
-import { CATEGORY_KEYS, CATEGORY_META, categoryLabel, loadCategories } from "../lib/categories.js?v=14";
+import { clockFmt, dayFmt, escapeHtml, fullTime, listJoin, timeTag } from "../lib/format.js?v=15";
+import { $, $$, icon } from "../lib/dom.js?v=15";
+import { debounce } from "../lib/util.js?v=15";
+import { API, api, copyText, toast, toastError } from "../lib/http.js?v=15";
+import { confirmDialog } from "../lib/modal.js?v=15";
+import { PAGE_SIZE, multiPhone, state } from "../lib/state.js?v=15";
+import { loadStats } from "../lib/stats.js?v=15";
+import { CATEGORY_KEYS, CATEGORY_META, categoryLabel, loadCategories } from "../lib/categories.js?v=15";
 
 export function messageQuery(extra = {}) {
   const params = new URLSearchParams();

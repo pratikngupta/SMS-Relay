@@ -1,4 +1,4 @@
-import { state } from "./state.js?v=14";
+import { state } from "./state.js?v=15";
 
 export const CHANNEL_GLYPH = { email: "@", telegram: "TG", discord: "DC", slack: "SL", ntfy: "nt", pushover: "PO", webhook: "{ }" };
 

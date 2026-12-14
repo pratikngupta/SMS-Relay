@@ -1,8 +1,8 @@
-import { $, $$ } from "../lib/dom.js?v=14";
-import { storage } from "../lib/util.js?v=14";
-import { api, copyText, toastError, webhookUrl } from "../lib/http.js?v=14";
-import { state } from "../lib/state.js?v=14";
-import { loadForwarding } from "./routing.js?v=14";
+import { $, $$ } from "../lib/dom.js?v=15";
+import { storage } from "../lib/util.js?v=15";
+import { api, copyText, toastError, webhookUrl } from "../lib/http.js?v=15";
+import { state } from "../lib/state.js?v=15";
+import { loadForwarding } from "./routing.js?v=15";
 
 $("#webhookUrl").value = webhookUrl();
 

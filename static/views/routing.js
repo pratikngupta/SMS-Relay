@@ -1,12 +1,12 @@
-import { escapeHtml, listJoin } from "../lib/format.js?v=14";
-import { $, $$, icon } from "../lib/dom.js?v=14";
-import { debounce } from "../lib/util.js?v=14";
-import { api, toast, toastError } from "../lib/http.js?v=14";
-import { confirmDialog } from "../lib/modal.js?v=14";
-import { go, multiPhone, state } from "../lib/state.js?v=14";
-import { statusLabel } from "../lib/devices.js?v=14";
-import { CHANNEL_GLYPH, channelName, stripMask } from "../lib/channels.js?v=14";
-import { CATEGORY_META } from "../lib/categories.js?v=14";
+import { escapeHtml, listJoin } from "../lib/format.js?v=15";
+import { $, $$, icon } from "../lib/dom.js?v=15";
+import { debounce } from "../lib/util.js?v=15";
+import { api, toast, toastError } from "../lib/http.js?v=15";
+import { confirmDialog } from "../lib/modal.js?v=15";
+import { go, multiPhone, state } from "../lib/state.js?v=15";
+import { statusLabel } from "../lib/devices.js?v=15";
+import { CHANNEL_GLYPH, channelName, stripMask } from "../lib/channels.js?v=15";
+import { CATEGORY_META } from "../lib/categories.js?v=15";
 
 export async function loadForwarding() {
   try {
@@ -47,13 +47,21 @@ export function describeRule(r) {
   return `${when}, ${then}.`;
 }
 
-// The rule card's faint "· Cc: Family" note: which contacts groups this rule puts on each
-// email role. Empty roles say nothing, so a rule that relies on the channel's own recipients
-// reads exactly as it did before groups existed.
+// The rule card's faint "· Cc: Family — ada@example.com" note: which contacts groups this rule
+// puts on each email role, with the members' addresses, so the card answers who actually gets
+// the mail. Members ride along with the groups list (one round trip, set atomically with the
+// rest of the flow state — a second fetch would let an SSE redraw catch the half-loaded data).
+// A group without resolvable members (stale id, no addresses) falls back to its name; a rule
+// that sets no groups reads exactly as it did before groups existed.
 function emailGroupNote(r) {
   const parts = [];
   for (const [label, ids] of [["To", r.email_to_group_ids], ["Cc", r.email_cc_group_ids], ["Bcc", r.email_bcc_group_ids]]) {
-    const names = (ids || []).map((id) => state.contactGroups.find((g) => g.id === id)?.name).filter(Boolean);
+    const names = (ids || []).map((id) => {
+      const group = state.contactGroups.find((g) => g.id === id);
+      if (!group) return null;
+      const emails = (group.members || []).map((m) => m.email).filter(Boolean);
+      return emails.length ? `${group.name} — ${emails.join(", ")}` : group.name;
+    }).filter(Boolean);
     if (names.length) parts.push(`${label}: ${names.map(escapeHtml).join(", ")}`);
   }
   return parts.length ? ` <span class="faint">· ${parts.join(", ")}</span>` : "";
@@ -396,10 +404,19 @@ $("#previewForm").addEventListener("submit", async (event) => {
     });
     const code = result.otp ? ` It holds the code <b>${escapeHtml(result.otp)}</b>.` : "";
     const ruleText = result.rule ? `Rule <b>${escapeHtml(result.rule.name)}</b> catches it` : "No rule catches it, so it goes to your defaults";
+    // Who each email channel would actually receive it under the rule's group overrides — the
+    // channels' own recipients only appear where the rule does not replace them.
+    const rec = (result.email_recipients || []).filter((e) => [e.to, e.cc, e.bcc].some(Boolean));
+    const recipientNote = rec.map((e) => {
+      const bits = [["To", e.to], ["Cc", e.cc], ["Bcc", e.bcc]].filter(([, v]) => v)
+        .map(([k, v]) => `${k}: ${escapeHtml(v)}`);
+      const prefix = rec.length > 1 ? `${escapeHtml(e.channel)} ` : "";
+      return ` <span class="faint">· ${prefix}${bits.join(" ")}</span>`;
+    }).join("");
     let route;
     if (result.rule?.action === "drop") route = `${ruleText} and keeps it in the inbox only.`;
     else if (!result.channels.length) route = `${ruleText}, but no channel that's turned on would get it. It's still saved to your inbox.`;
-    else route = `${ruleText}: sent to ${listJoin(result.channels.map((c) => `<b>${escapeHtml(c)}</b>`))}.`;
+    else route = `${ruleText}: sent to ${listJoin(result.channels.map((c) => `<b>${escapeHtml(c)}</b>`))}${recipientNote}.`;
     const by = result.category_source === "rule" ? "one of your sorting rules"
       : result.category_source === "manual" ? "a category you set by hand"
       : "the relay's own patterns";

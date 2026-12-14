@@ -1,9 +1,9 @@
-import { sparkline } from "../charts.js?v=14";
-import { escapeHtml } from "./format.js?v=14";
-import { $, icon } from "./dom.js?v=14";
-import { debounce } from "./util.js?v=14";
-import { api, toastError, webhookUrl } from "./http.js?v=14";
-import { currentDevice, multiPhone, state } from "./state.js?v=14";
+import { sparkline } from "../charts.js?v=15";
+import { escapeHtml } from "./format.js?v=15";
+import { $, icon } from "./dom.js?v=15";
+import { debounce } from "./util.js?v=15";
+import { api, toastError, webhookUrl } from "./http.js?v=15";
+import { currentDevice, multiPhone, state } from "./state.js?v=15";
 
 export function statusLabel(d) {
   if (d.status === "offline") return "Offline";

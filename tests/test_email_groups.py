@@ -46,6 +46,18 @@ def test_deleting_a_group_clears_rule_references(client):
     assert rule["email_cc_group_ids"] == []
     assert rule["email_bcc_group_ids"] == []
 
+def test_contact_groups_list_carries_members(client):
+    # The Rules screen shows a rule's group recipients from this one list call, so the members
+    # must ride along with the groups (a second per-group fetch would race the flow redraw).
+    gid, _ = _seed_group("Family", ("b@x.com", "a@x.com"))
+    r = client.get("/dashboard/api/contact-groups", headers=CSRF)
+    assert r.status_code == 200
+    group = next(g for g in r.json() if g["id"] == gid)
+    assert group["member_count"] == 2
+    # Members come back ordered by name like the single-group endpoint, not in insert order.
+    assert [m["email"] for m in group["members"]] == ["a@x.com", "b@x.com"]
+    assert all({"id", "name", "email"} <= set(m) for m in group["members"])
+
 
 def test_rule_saves_and_updates_group_lists(client):
     gid, _ = _seed_group()
@@ -156,6 +168,29 @@ def test_stale_group_id_is_skipped(client, channel_recorder):
     assert rec["to"] == "base@example.com"
     assert rec["cc"] is None
 
+
+def test_preview_lists_group_recipient_emails(client):
+    gid, _ = _seed_group("Family", ("a@x.com", "b@x.com"))
+    chan = _email_channel()
+    _forward_rule(chan, cc=[gid])
+    r = client.post("/dashboard/api/rules/preview", headers=CSRF,
+                    json={"sender": "HDFC", "message": "hello there", "device_name": None})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["rule"]["name"] == "all"
+    # The UI shows who actually receives the mail, so the preview carries the effective roles:
+    # the channel's own To plus the group's addresses on the role the group is set for.
+    assert body["email_recipients"] == [
+        {"channel": "mail", "to": "base@example.com", "cc": "a@x.com, b@x.com", "bcc": None},
+    ]
+
+def test_preview_without_groups_has_no_email_recipients(client):
+    chan = _email_channel()
+    _forward_rule(chan)
+    r = client.post("/dashboard/api/rules/preview", headers=CSRF,
+                    json={"sender": "HDFC", "message": "hello there", "device_name": None})
+    assert r.status_code == 200
+    assert r.json().get("email_recipients") in (None, [])
 
 def test_send_email_dedupes_across_roles(monkeypatch):
     # Groups make cross-role duplicates likely; pin the existing send_email dedup:

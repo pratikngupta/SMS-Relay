@@ -35,6 +35,10 @@ export const cases = [
     check: 'const f = document.querySelector("#ruleForm"); !!f && !!f.querySelector("#ruleEmailGroups") && !!f.querySelector(\'input[name="cc_group"]:checked\') && f.textContent.includes("Family")' },
   { name: "rule-list-shows-group-tag", view: "rules",
     check: 'document.querySelector("#ruleList").textContent.includes("Cc: Family")' },
+  // The group note lists the members' addresses, not just the group name: the card has to
+  // answer "who actually gets this" without opening the editor.
+  { name: "rule-list-shows-group-member-emails", view: "rules",
+    check: 'document.querySelector("#ruleList").textContent.includes("Cc: Family") && document.querySelector("#ruleList").textContent.includes("ada@example.com")' },
   { name: "seed-watch-meta", view: "rules", check: '!!document.querySelector(".watch-meta")' },
   { name: "seed-sort-rule", view: "rules", check: '!!document.querySelector(".sort-rule")' },
   // Routing wires, keyed by the order /dashboard/api/devices lists phones (most recently seen

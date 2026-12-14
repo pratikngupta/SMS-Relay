@@ -1,8 +1,8 @@
-import { escapeHtml } from "../lib/format.js?v=14";
-import { $, $$, icon } from "../lib/dom.js?v=14";
-import { api, toast, toastError } from "../lib/http.js?v=14";
-import { confirmDialog } from "../lib/modal.js?v=14";
-import { state } from "../lib/state.js?v=14";
+import { escapeHtml } from "../lib/format.js?v=15";
+import { $, $$, icon } from "../lib/dom.js?v=15";
+import { api, toast, toastError } from "../lib/http.js?v=15";
+import { confirmDialog } from "../lib/modal.js?v=15";
+import { state } from "../lib/state.js?v=15";
 
 // Email contacts and the groups rules can send them to. Everything on this screen is
 // admin data: every interpolated value goes through escapeHtml(), and deletes confirm
