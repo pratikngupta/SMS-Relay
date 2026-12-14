@@ -2,9 +2,33 @@
 
 Session baton: where things stand and what to do next. Update this at the end of every session.
 
-**Last session:** 2026-12-12. **Branch:** `feat/email-groups-multi-role` (pending merge into `main`/`dev`).
+**Last session:** 2026-12-14. **Branch:** `main` (the email-groups work landed on `main`; the
+`feat/email-groups-multi-role` merge question below is resolved).
 
 ## Where we left off
+
+**2026-12-14 — email groups: destination cards in the rules flow (`main`, committed)**
+
+- A rule that puts a contact group on **To** (with an enabled email channel) now gets its own
+  destination card in the Channels column — channel name, group name, and the members' addresses —
+  and that rule's wire runs to the card instead of the generic Email channel. Cc/Bcc stay as the
+  rule card's note (they add recipients on top of the defaults instead of replacing them). Cards
+  are deduped across rules and only drawn when the group resolves to at least one address, mirroring
+  `email_channel_with_groups`. Preview highlight lights the group cards a firing rule really
+  delivers to (`static/views/routing.js`: `ruleEmailGroups` / `emailGroupDestinations`, `drawWires`,
+  `highlightRoute`); `.channel-members` CSS wraps instead of eliding, mobile included. Assets bumped
+  to `?v=16` / `sms-relay-v16`.
+- Harness: new case `rule-email-group-gets-a-channel-card` (card present, wire runs to it, no wire
+  to the generic email channel); `tools/seed.sh` gains a 4th rule ("Paytm alerts") pinned to the
+  Family group on To.
+- **Verification**: 149 pytest passing; `node --check` clean on every JS file; full UI harness
+  **68/68 passed** (4 skipped by the device-count fixture). Two caveats from this session: (1) the
+  first full-suite run failed ~12 cases with *no console errors*, then Chrome stopped answering CDP
+  mid-run — an isolated re-run of the same cases and a fresh full run were fully green, so it reads
+  as transient-load flakiness (every case is a fresh document load with a fixed 2.5 s window), not a
+  code regression; re-run before bisecting. (2) a relay left behind by a crashed run was holding
+  port 8765, which makes `ui-check.sh` refuse to start — check `lsof -nP -iTCP:8765 -sTCP:LISTEN`
+  and kill stray `main.py` processes first.
 
 **2026-12-12 — email groups: multiple groups per To/Cc/Bcc role, Contacts screen, rule-editor pickers (on `feat/email-groups-multi-role`)**
 
