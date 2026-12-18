@@ -19,12 +19,12 @@ services:
       retries: 3
 
   # Optional Cloudflare Tunnel sidecar (uncomment if running tunnel in Docker)
-  # cloudflared:
-  #   image: cloudflare/cloudflared:latest
-  #   container_name: sms-relay-tunnel
-  #   restart: unless-stopped
-  #   command: tunnel run
-  #   environment:
-  #     - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
-  #   depends_on:
-  #     - sms-relay
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: sms-relay-tunnel
+    restart: unless-stopped
+    command: tunnel run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - sms-relay
