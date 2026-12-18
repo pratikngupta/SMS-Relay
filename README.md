@@ -88,11 +88,19 @@ A secure, deployment-ready SMS ingestion gateway and forwarding server built wit
    ```
    Edit `.env` and set `SMS_API_TOKEN` and your SMTP details.
 
-2. **Start the application**:
+2. **Set the Cloudflare Tunnel token** (the tunnel sidecar is enabled by default):
+   ```bash
+   # in .env
+   CLOUDFLARE_TUNNEL_TOKEN=your_tunnel_token_here
+   ```
+
+3. **Start the application**:
    ```bash
    docker compose up -d --build
    ```
-   The dashboard binds to `127.0.0.1:8000` (accessible on the local machine or via LAN/VPN).
+   This starts both the `sms-relay` service and the `sms-relay-tunnel` (cloudflared)
+   sidecar. The dashboard binds to `127.0.0.1:8000` (accessible on the local machine
+   or via LAN/VPN); the tunnel exposes it publicly per your Cloudflare configuration.
 
 ---
 
@@ -377,3 +385,17 @@ messages (`/messages`, `/conversations`, `/messages/bulk`, `/messages/{id}/resen
 ## License
 
 MIT
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| SMS not ingested | Forwarder device not configured | Check the companion app protocol and device registration in the dashboard |
+| Dashboard unreachable | Cloudflare tunnel down or Access policy blocking | Verify `cloudflared` container is running and the tunnel token is valid |
+| Email forwarding not working | SMTP credentials wrong | Check SMTP settings in the configuration reference |
+| Database errors | `sms_archive.db` corrupted or locked | Back up the database and restart the container |
+| Heartbeat missing | Device telemetry endpoint misconfigured | Verify the device heartbeat field types against the API reference |
+
+## License
+
+This project is provided for personal homelab use. See the repository for license details.
